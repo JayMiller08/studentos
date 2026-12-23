@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import * as React from 'react'
 import { type GuardStatus, requestGuard } from '@/lib/request-guard'
 
@@ -21,6 +22,7 @@ export interface Connection {
  * cares about, but it only learns that after some have failed.
  */
 export function useConnection(): Connection {
+  const queryClient = useQueryClient()
   const [browserOnline, setBrowserOnline] = React.useState(
     () => typeof navigator === 'undefined' || navigator.onLine,
   )
@@ -62,6 +64,9 @@ export function useConnection(): Connection {
   return {
     state,
     retryAt: guard.retryAt,
-    retryNow: React.useCallback(() => requestGuard.reset(), []),
+    retryNow: React.useCallback(() => {
+      requestGuard.reset()
+      void queryClient.refetchQueries({ type: 'active' })
+    }, [queryClient]),
   }
 }

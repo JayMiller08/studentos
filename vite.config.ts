@@ -17,10 +17,10 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'icons/*.png'],
       manifest: {
         id: '/',
-        name: 'StudentOS — Academic Command Center',
+        name: 'StudentOS — Focus, Habits, Streaks & Squads',
         short_name: 'StudentOS',
         description:
-          'The operating system for university students. Plan, focus, and always know your next most important action.',
+          'Free focus timers, habit tracking, streaks, and small accountability squads.',
         theme_color: '#2563eb',
         background_color: '#f8fafc',
         display: 'standalone',
@@ -40,8 +40,8 @@ export default defineConfig({
         ],
         shortcuts: [
           { name: 'Start a focus session', url: '/app/focus', short_name: 'Focus' },
-          { name: 'Open planner', url: '/app/planner', short_name: 'Planner' },
-          { name: 'Assignments', url: '/app/assignments', short_name: 'Assignments' },
+          { name: 'Check habits', url: '/app/habits', short_name: 'Habits' },
+          { name: 'Open squad', url: '/app/squad', short_name: 'Squad' },
         ],
       },
       workbox: {
@@ -75,6 +75,23 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    sourcemap: true,
+    sourcemap: false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-supabase', test: /node_modules[\\/]@supabase[\\/]/ },
+            { name: 'vendor-qr', test: /node_modules[\\/](qrcode|jsqr)[\\/]/ },
+            { name: 'vendor-motion', test: /node_modules[\\/](motion|framer-motion)[\\/]/ },
+            { name: 'vendor-radix', test: /node_modules[\\/]@radix-ui[\\/]/ },
+            {
+              name: 'vendor-router-query',
+              test: /node_modules[\\/](react-router|@tanstack[\\/]react-query)[\\/]/,
+            },
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+          ],
+        },
+      },
+    },
   },
 })

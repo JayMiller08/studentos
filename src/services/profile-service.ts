@@ -1,8 +1,10 @@
 import { isSupabaseConfigured } from '@/lib/env'
+import { handleProblem, SQUAD_MESSAGES } from '@/lib/squads'
 import { STARTING_STREAK_FREEZES } from '@/lib/streak'
+import { supabase } from '@/lib/supabase'
 import { withTourDefaults } from '@/lib/tours'
 import { toDateKey } from '@/lib/utils'
-import { table } from '@/services/db'
+import { DbError, rpc, table } from '@/services/db'
 import type { AuthUser } from '@/services/auth-service'
 import { DEFAULT_NOTIFICATION_PREFS, type Profile } from '@/types/models'
 
@@ -39,6 +41,7 @@ function normalize(profile: Profile): Profile {
 /** A real account starts empty and is filled in by onboarding. */
 function blankStudent(user: AuthUser) {
   return {
+    handle: null,
     full_name: user.fullName ?? null,
     avatar_url: null,
     university: null,
@@ -83,11 +86,12 @@ function demoStudent(user: AuthUser) {
   const yesterday = new Date()
   yesterday.setDate(yesterday.getDate() - 1)
   return {
+    handle: 'night_owl',
     full_name: user.fullName ?? nameFromEmail(user.email),
     avatar_url: null,
     university: 'University of Cape Town',
     degree: 'BSc Computer Science',
-    semester: 'Semester 2',
+    semester: 2,
     goals: ['grades', 'focus'],
     // 2,480 XP is level 5 at 98%: one quiz from a level-up.
     xp: 2480,
@@ -140,26 +144,70 @@ export const profileService = {
       return normalize(existing)
     }
 
-    const created = await profiles().upsert({
-      id: user.id,
-      email: user.email,
-      timezone: defaultTimezone(),
-      // Demo mode showcases the full product, including the admin dashboard.
-      role: isSupabaseConfigured ? 'student' : 'admin',
-      plan: isSupabaseConfigured ? 'free' : 'pro',
-      ...(isSupabaseConfigured ? blankStudent(user) : demoStudent(user)),
-      // `tour_completed` is deliberately not written: it is the legacy 00006
-      // flag, superseded by `tours_seen`, and a project that only ran 00007
-      // has no such column. Writing it would fail the insert (42703).
-      tours_seen: [],
-      tour_replay_hint: false,
-      notification_prefs: DEFAULT_NOTIFICATION_PREFS,
-      language: 'en',
-    })
-    return normalize(created)
+    // Insert without overwriting an existing row created concurrently by the
+    // auth.users trigger (avoids XP001 from profiles_guard_progress on upsert).
+    try {
+      const created = await profiles().insert({
+        id: user.id,
+        email: user.email,
+        timezone: defaultTimezone(),
+        role: isSupabaseConfigured ? 'student' : 'admin',
+        plan: isSupabaseConfigured ? 'free' : 'pro',
+        ...(isSupabaseConfigured ? blankStudent(user) : demoStudent(user)),
+        tours_seen: [],
+        tour_replay_hint: false,
+        notification_prefs: DEFAULT_NOTIFICATION_PREFS,
+        language: 'en',
+      })
+      return normalize(created)
+    } catch (error) {
+      const retry = await profiles().get(user.id)
+      if (retry) return normalize(retry)
+      throw error
+    }
   },
 
   async update(userId: string, patch: Partial<Profile>): Promise<Profile> {
     return normalize(await profiles().update(userId, patch))
+  },
+
+  async setHandle(userId: string, rawHandle: string): Promise<string> {
+    const clean = rawHandle.trim()
+    const problem = handleProblem(clean)
+    if (problem) throw new Error(problem)
+
+    if (supabase) {
+      try {
+        const [stored] = await rpc<string>('set_profile_handle', { p_handle: clean })
+        return stored ?? clean
+      } catch (error) {
+        if (error instanceof DbError && error.code === '22023') {
+          throw new Error(error.detail)
+        }
+        throw error
+      }
+    }
+
+    const allProfiles = await profiles().list()
+    const taken = allProfiles.some(
+      (p) => p.id !== userId && p.handle && p.handle.toLowerCase() === clean.toLowerCase(),
+    )
+    if (taken) throw new Error(SQUAD_MESSAGES.handleAlreadyTaken)
+
+    await profiles().update(userId, { handle: clean })
+
+    const members = table<{ id: string; squad_id: string; user_id: string; handle: string }>('squad_members')
+    const [myMember] = await members.list({ filters: [{ column: 'user_id', op: 'eq', value: userId }] })
+    if (myMember) {
+      const peers = await members.list({ filters: [{ column: 'squad_id', op: 'eq', value: myMember.squad_id }] })
+      const collision = peers.some(
+        (m) => m.user_id !== userId && m.handle.toLowerCase() === clean.toLowerCase(),
+      )
+      if (!collision) {
+        await members.update(myMember.id, { handle: clean })
+      }
+    }
+
+    return clean
   },
 }

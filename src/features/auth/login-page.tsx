@@ -18,6 +18,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { OAuthButtons } from '@/features/auth/oauth-buttons'
 import { loginSchema, type LoginValues } from '@/features/auth/schemas'
+import { takePendingRedirect } from '@/lib/pending-redirect'
 
 export function LoginPage() {
   const { signIn, isDemo } = useAuth()
@@ -34,8 +35,9 @@ export function LoginPage() {
     setSubmitError(null)
     try {
       await signIn(values.email, values.password, values.remember)
+      const pending = takePendingRedirect()
       const from = (location.state as { from?: string } | null)?.from
-      navigate(from ?? '/app', { replace: true })
+      navigate(pending ?? from ?? '/app', { replace: true })
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Unable to sign in')
     }

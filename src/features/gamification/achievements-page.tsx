@@ -21,9 +21,10 @@ export function AchievementsPage() {
   const { profile } = useAuth()
   const { data: achievements = [] } = useAchievements()
 
+  const activeIds = React.useMemo(() => new Set(BADGES.map((badge) => badge.id)), [])
   const unlockedIds = React.useMemo(
-    () => new Set(achievements.map((achievement) => achievement.badge_id)),
-    [achievements],
+    () => new Set(achievements.map((achievement) => achievement.badge_id).filter((id) => activeIds.has(id))),
+    [achievements, activeIds],
   )
   const unlockedAt = React.useMemo(
     () => new Map(achievements.map((a) => [a.badge_id, a.unlocked_at])),
@@ -39,7 +40,7 @@ export function AchievementsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Achievements"
-        description="Level up as you build better study habits"
+        description="Level up as you stay consistent with focus and habits"
         actions={
           <StreakFlame days={streak} freezes={freezeCount} protectedToday={isStreakProtected(profile)} />
         }

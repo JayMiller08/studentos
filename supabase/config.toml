@@ -3,32 +3,7 @@
 
 project_id = "studentos"
 
-[functions.ai-plan]
-verify_jwt = true
-
-# ── Quiz engine ─────────────────────────────────────────────────────────────
-[functions.quiz-generate]
-verify_jwt = true
-
-[functions.quiz-grade]
-# Every plan can be marked. The function still verifies the JWT itself and
-# grades only the caller's own quizzes.
-verify_jwt = true
-
-[functions.resource-outline]
-# Reads an uploaded study file's topics. Every plan; metered per day in SQL.
-verify_jwt = true
-
-# ── Payments: Paystack is the live processor (ZAR) ──────────────────────────
-[functions.paystack]
-verify_jwt = true
-
-[functions.paystack-webhook]
-# Paystack signs the raw body with HMAC-SHA512; it sends no JWT, so
-# verification must be OFF or every event is rejected before it is checked.
-verify_jwt = false
-
 [functions.send-reminders]
+# Server-only cron function verified via constant-time `x-cron-secret`.
+# Scheduled via `.github/workflows/reminders-cron.yml` (or pg_cron + pg_net).
 verify_jwt = false
-# Daily at 06:00 UTC — generate assignment/exam reminders server-side.
-schedule = "0 6 * * *"

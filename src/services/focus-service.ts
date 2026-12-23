@@ -6,8 +6,9 @@ import {
   parseISO,
   subDays,
 } from 'date-fns'
+import { supabase } from '@/lib/supabase'
 import { toDateKey } from '@/lib/utils'
-import { byUser, table } from '@/services/db'
+import { byUser, rpc, table } from '@/services/db'
 import type { PomodoroSession, StudySession, StudySessionSource } from '@/types/models'
 
 const studySessions = () => table<StudySession>('study_sessions')
@@ -19,7 +20,6 @@ export interface FocusStats {
   monthMinutes: number
   totalSessions: number
   totalDistractions: number
-  /** Longest run of consecutive days with at least one session. */
   longestStreakDays: number
   currentStreakDays: number
 }
@@ -40,7 +40,6 @@ export function computeFocusStats(sessions: StudySession[], now = new Date()): F
     totalDistractions += session.distractions
   }
 
-  // Streaks over the set of active days.
   const sortedDays = [...activeDays].sort()
   let longest = 0
   let run = 0
@@ -54,7 +53,6 @@ export function computeFocusStats(sessions: StudySession[], now = new Date()): F
 
   let current = 0
   let cursor = now
-  // Current streak may start today or yesterday (today's session not logged yet).
   if (!activeDays.has(toDateKey(cursor))) cursor = subDays(cursor, 1)
   while (activeDays.has(toDateKey(cursor))) {
     current += 1
@@ -77,8 +75,6 @@ export interface LogSessionInput {
   minutes: number
   source: StudySessionSource
   distractions?: number
-  moduleId?: string | null
-  assignmentId?: string | null
   pomodoro?: {
     kind: 'focus' | 'short_break' | 'long_break'
     plannedMinutes: number
@@ -95,22 +91,34 @@ export const focusService = {
   },
 
   /**
-   * Persist a finished focus block.
-   *
-   * The streak and the XP are not this function's business any more: the
-   * caller reports the session through `useAwardXp` — as `pomodoro_completed`
-   * or `study_session` — and the database moves both (migration 00016). Doing
-   * it here meant writing the streak from a profile snapshot the client held.
+   * Persist a finished focus block atomically:
+   * - Supabase mode: single `log_focus_session` RPC inserts `study_sessions`
+   *   and optional `pomodoro_sessions` in one transaction.
+   * - Demo mode: inserts into localDb.
    */
   async logSession(userId: string, input: LogSessionInput): Promise<StudySession> {
+    if (supabase) {
+      const [row] = await rpc<StudySession>('log_focus_session', {
+        p_started_at: input.startedAt,
+        p_minutes: input.minutes,
+        p_source: input.source,
+        p_distractions: input.distractions ?? 0,
+        p_pomodoro_kind: input.pomodoro?.kind ?? null,
+        p_planned_minutes: input.pomodoro?.plannedMinutes ?? null,
+        p_completed: input.pomodoro?.completed ?? null,
+      })
+      if (!row) throw new Error('log_focus_session returned nothing')
+      return row
+    }
+
     const session = await studySessions().insert({
       user_id: userId,
       started_at: input.startedAt,
       ended_at: new Date().toISOString(),
       minutes: input.minutes,
       source: input.source,
-      module_id: input.moduleId ?? null,
-      assignment_id: input.assignmentId ?? null,
+      module_id: null,
+      assignment_id: null,
       distractions: input.distractions ?? 0,
       notes: null,
     })

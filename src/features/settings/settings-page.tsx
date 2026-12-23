@@ -19,6 +19,7 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -37,58 +38,73 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTour } from '@/features/tour/tour-provider'
 import { GOAL_OPTIONS, MAX_GOALS } from '@/lib/goals'
-import { SA_INSTITUTIONS } from '@/lib/institutions'
+import { buildProfileLink } from '@/lib/squad-invites'
+import { HANDLE_PATTERN, SQUAD_MESSAGES } from '@/lib/squads'
 import { cn } from '@/lib/utils'
+import { profileService } from '@/services/profile-service'
 import type { NotificationPrefs } from '@/types/models'
+
+function supportedTimezones(): string[] {
+  try {
+    return Intl.supportedValuesOf('timeZone')
+  } catch {
+    return ['UTC', 'Africa/Johannesburg', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Singapore']
+  }
+}
+
+const VALID_TIMEZONES = new Set(supportedTimezones())
 
 const profileSchema = z.object({
   fullName: z.string().trim().min(2, 'Enter your name').max(80),
-  university: z.string().trim().min(1, 'Select your institution').max(120),
-  degree: z.string().trim().min(2, 'Enter your degree or programme').max(120),
-  semester: z.string(),
-  timezone: z.string().min(1, 'Timezone is required'),
+  handle: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/^@/, ''))
+    .refine((v) => v === '' || HANDLE_PATTERN.test(v), SQUAD_MESSAGES.handle),
+  timezone: z
+    .string()
+    .trim()
+    .min(1, 'Timezone is required')
+    .refine((value) => value === 'UTC' || VALID_TIMEZONES.has(value), 'Pick a valid IANA timezone from the list'),
 })
 type ProfileValues = z.infer<typeof profileSchema>
 
 const NOTIFICATION_OPTIONS: Array<{ key: keyof NotificationPrefs; label: string; description: string }> = [
-  { key: 'assignments', label: 'Assignment reminders', description: 'Deadlines approaching and overdue work' },
-  { key: 'exams', label: 'Exam reminders', description: 'Upcoming exams from your calendar' },
-  { key: 'habits', label: 'Habit reminders', description: 'Daily nudges for your habits' },
-  { key: 'study_reminders', label: 'Study reminders', description: 'Planned focus blocks and streaks' },
-  { key: 'email_digest', label: 'Weekly email digest', description: 'A summary of your week, every Sunday' },
+  { key: 'habits', label: 'Habit reminders', description: 'Daily nudges for habits still unchecked today' },
+  { key: 'streaks', label: 'Streak-at-risk alerts', description: 'Evening reminder when your streak needs activity today' },
+  { key: 'squads', label: 'Squad nudges', description: 'Cheers, focus invites, and streak nudges from your squad' },
+  { key: 'share_focus_status', label: 'Share live focus status', description: 'Let your squad see when you are in a Pomodoro or Deep Work block' },
+  { key: 'study_reminders', label: 'Focus reminders', description: 'Helpful prompts to start a focus session' },
+  { key: 'email_digest', label: 'Weekly email digest', description: 'Optional weekly summary when email delivery is enabled' },
 ]
 
 function ProfileTab() {
-  const { profile, updateProfile } = useAuth()
+  const { user, profile, updateProfile, retryProfile } = useAuth()
+  const timezones = React.useMemo(supportedTimezones, [])
 
   const form = useForm<ProfileValues>({
     resolver: zodResolver(profileSchema),
     values: {
       fullName: profile?.full_name ?? '',
-      university: profile?.university ?? '',
-      degree: profile?.degree ?? '',
-      semester: profile?.semester ? String(profile.semester) : '1',
+      handle: profile?.handle ?? '',
       timezone: profile?.timezone ?? 'UTC',
     },
   })
 
-  const timezones = React.useMemo(() => {
-    try {
-      return Intl.supportedValuesOf('timeZone')
-    } catch {
-      return ['UTC']
-    }
-  }, [])
-
   async function onSubmit(values: ProfileValues) {
-    await updateProfile({
-      full_name: values.fullName,
-      university: values.university,
-      degree: values.degree,
-      semester: Number(values.semester),
-      timezone: values.timezone,
-    })
-    toast.success('Profile updated')
+    try {
+      await updateProfile({
+        full_name: values.fullName,
+        timezone: values.timezone,
+      })
+      if (values.handle && values.handle !== (profile?.handle ?? '') && user) {
+        await profileService.setHandle(user.id, values.handle)
+        await retryProfile()
+      }
+      toast.success('Profile updated')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to save profile changes')
+    }
   }
 
   return (
@@ -97,7 +113,7 @@ function ProfileTab() {
         <CardTitle className="flex items-center gap-2.5">
           <UserRound aria-hidden className="text-primary" /> Profile
         </CardTitle>
-        <CardDescription>Your academic identity across StudentOS</CardDescription>
+        <CardDescription>Your name and timezone for accurate streaks and daily check-ins</CardDescription>
       </CardHeader>
       <CardContent>
         <Form {...form}>
@@ -106,7 +122,7 @@ function ProfileTab() {
               control={form.control}
               name="fullName"
               render={({ field }) => (
-                <FormItem className="sm:col-span-2">
+                <FormItem>
                   <FormLabel>Full name</FormLabel>
                   <FormControl>
                     <Input autoComplete="name" {...field} />
@@ -117,58 +133,24 @@ function ProfileTab() {
             />
             <FormField
               control={form.control}
-              name="university"
+              name="handle"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Institution</FormLabel>
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <FormControl>
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Select your institution" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {SA_INSTITUTIONS.map((name) => (
-                        <SelectItem key={name} value={name}>
-                          {name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="degree"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Degree</FormLabel>
+                  <FormLabel>Public handle</FormLabel>
                   <FormControl>
-                    <Input {...field} />
+                    <Input
+                      autoComplete="off"
+                      spellCheck={false}
+                      maxLength={20}
+                      placeholder="e.g. night_owl"
+                      {...field}
+                    />
                   </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="semester"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Semester</FormLabel>
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <FormControl>
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="1">Semester 1</SelectItem>
-                      <SelectItem value="2">Semester 2</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <FormDescription>
+                    {field.value && HANDLE_PATTERN.test(field.value.replace(/^@/, ''))
+                      ? `Profile link: ${buildProfileLink(field.value.replace(/^@/, ''))}`
+                      : 'Shown to squads & on your QR card — never your real name or email.'}
+                  </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
@@ -187,6 +169,9 @@ function ProfileTab() {
                       <option key={tz} value={tz} />
                     ))}
                   </datalist>
+                  <FormDescription>
+                    Timezone changes are limited to once every 7 days to protect streaks.
+                  </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
@@ -216,6 +201,8 @@ function GoalsCard() {
     setSaving(true)
     try {
       await updateProfile({ goals: next })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to update goals')
     } finally {
       setSaving(false)
     }
@@ -228,7 +215,7 @@ function GoalsCard() {
           <Target aria-hidden className="text-primary" /> Goals
         </CardTitle>
         <CardDescription>
-          What StudentOS should help you focus on — choose 1 to {MAX_GOALS}
+          What you want to focus on — choose 1 to {MAX_GOALS}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2.5">
@@ -321,12 +308,16 @@ function AppearanceTab() {
           <CardTitle className="flex items-center gap-2.5">
             <Languages aria-hidden className="text-primary" /> Language
           </CardTitle>
-          <CardDescription>Interface language (more languages coming soon)</CardDescription>
+          <CardDescription>Interface language</CardDescription>
         </CardHeader>
         <CardContent>
           <Select
             value={profile?.language ?? 'en'}
-            onValueChange={(value) => void updateProfile({ language: value })}
+            onValueChange={(value) => {
+              void updateProfile({ language: value }).catch((error) =>
+                toast.error(error instanceof Error ? error.message : 'Unable to save language'),
+              )
+            }}
           >
             <SelectTrigger className="w-full sm:w-64" aria-label="Language">
               <SelectValue />
@@ -351,10 +342,15 @@ function AppearanceTab() {
         <CardContent>
           <Button
             variant="outline"
-            onClick={async () => {
-              await resetAll()
-              toast.success('Tours reset — each page will introduce itself again')
-              navigate('/app')
+            onClick={() => {
+              void resetAll()
+                .then(() => {
+                  toast.success('Tours reset — each page will introduce itself again')
+                  navigate('/app')
+                })
+                .catch((error) =>
+                  toast.error(error instanceof Error ? error.message : 'Unable to reset tours'),
+                )
             }}
           >
             <Compass /> Reset all tours
@@ -371,36 +367,44 @@ function NotificationsTab() {
 
   async function togglePref(key: keyof NotificationPrefs, value: boolean) {
     if (!prefs) return
-    await updateProfile({ notification_prefs: { ...prefs, [key]: value } })
+    try {
+      await updateProfile({ notification_prefs: { ...prefs, [key]: value } })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to update preference')
+    }
   }
 
   async function togglePush(enabled: boolean) {
     if (!prefs) return
-    if (enabled && typeof Notification !== 'undefined') {
-      const permission = await Notification.requestPermission()
-      if (permission !== 'granted') {
-        toast.error('Browser notifications were blocked — enable them in your browser settings.')
-        return
+    try {
+      if (enabled && typeof Notification !== 'undefined') {
+        const permission = await Notification.requestPermission()
+        if (permission !== 'granted') {
+          toast.error('Browser notifications were blocked — enable them in your browser settings.')
+          return
+        }
       }
+      await updateProfile({ notification_prefs: { ...prefs, push_enabled: enabled } })
+      if (enabled) toast.success('Browser notifications enabled')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to update notification setting')
     }
-    await updateProfile({ notification_prefs: { ...prefs, push_enabled: enabled } })
-    if (enabled) toast.success('Browser notifications enabled')
   }
 
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2.5">
-          <Bell aria-hidden className="text-primary" /> Notifications
+          <Bell aria-hidden className="text-primary" /> Notifications &amp; Privacy
         </CardTitle>
-        <CardDescription>Choose what StudentOS reminds you about</CardDescription>
+        <CardDescription>Choose what StudentOS reminds you about and what your squad sees</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
             <Label htmlFor="pref-push">Browser notifications</Label>
             <p className="text-muted-foreground mt-0.5 text-sm">
-              Show reminders on this device even while the tab is in the background
+              Show reminders on this device while StudentOS is open
             </p>
           </div>
           <Switch
@@ -417,7 +421,11 @@ function NotificationsTab() {
             </div>
             <Switch
               id={`pref-${option.key}`}
-              checked={prefs?.[option.key] ?? false}
+              checked={
+                option.key === 'share_focus_status'
+                  ? prefs?.share_focus_status !== false
+                  : Boolean(prefs?.[option.key])
+              }
               onCheckedChange={(checked) => void togglePref(option.key, checked)}
             />
           </div>
@@ -430,7 +438,7 @@ function NotificationsTab() {
 export function SettingsPage() {
   return (
     <div className="space-y-6">
-      <PageHeader title="Settings" description="Manage your profile, preferences and notifications" />
+      <PageHeader title="Settings" description="Manage your profile, preferences, privacy and notifications" />
       <Tabs defaultValue="profile">
         <TabsList data-tour="settings-tabs" className="w-full sm:w-auto">
           <TabsTrigger value="profile">Profile</TabsTrigger>

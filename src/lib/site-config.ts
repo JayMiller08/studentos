@@ -47,9 +47,9 @@ export interface PublicRoute {
 export const PUBLIC_ROUTES: readonly PublicRoute[] = [
   {
     path: '/',
-    title: 'Study planner & quiz maker for uni students | StudentOS',
+    title: 'Focus timers, habits, streaks & squads | StudentOS',
     description:
-      'Plan assignments, turn lecture PDFs into quizzes, and stay on track with a Pomodoro timer and habit tracker. Made for South African university students.',
+      'Run Pomodoro or deep work timers, track daily habits, keep your streak alive, and stay accountable with a small squad. 100% free.',
     changefreq: 'weekly',
     source: 'src/features/landing/landing-page.tsx',
   },
@@ -65,7 +65,7 @@ export const PUBLIC_ROUTES: readonly PublicRoute[] = [
     path: '/terms',
     title: 'Terms of Service | StudentOS',
     description:
-      'The terms for using StudentOS: your account, subscriptions billed in Rand through Paystack, acceptable use, and your rights under South African law.',
+      'The terms for using StudentOS: free accounts, acceptable use, handle-only study squads, and your rights under South African law.',
     changefreq: 'yearly',
     source: 'src/features/landing/terms-page.tsx',
   },
@@ -109,7 +109,7 @@ export function absoluteUrl(siteUrl: string, path: string): string {
  * checkout pages, which have nothing for a crawler to read.
  */
 export function robotsTxt(siteUrl: string): string {
-  return ['User-agent: *', 'Allow: /', 'Disallow: /checkout/', '', `Sitemap: ${absoluteUrl(siteUrl, '/sitemap.xml')}`, ''].join('\n')
+  return ['User-agent: *', 'Allow: /', '', `Sitemap: ${absoluteUrl(siteUrl, '/sitemap.xml')}`, ''].join('\n')
 }
 
 /**

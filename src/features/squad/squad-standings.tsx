@@ -1,59 +1,52 @@
-import { Crown, Flame, UserMinus } from 'lucide-react'
+import { Crown, Flame, Send, UserMinus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ConfirmDialog } from '@/features/squad/confirm-dialog'
-import { rankStandings } from '@/lib/squads'
+import { rankStandings, SQUAD_NUDGE_META, type SquadNudgeKind } from '@/lib/squads'
 import { cn } from '@/lib/utils'
 import type { SquadStanding } from '@/services/squad-service'
 
-/** This week's three quests, as dots: how many of them a member has claimed. */
-export function QuestDots({ claimed, total = 3 }: { claimed: number; total?: number }) {
-  const shown = Math.min(claimed, total)
-  return (
-    <span className="inline-flex items-center gap-1">
-      {Array.from({ length: total }, (_, index) => (
-        <span
-          key={index}
-          aria-hidden
-          className={cn('size-2 rounded-full', index < shown ? 'bg-quest' : 'bg-muted-foreground/25')}
-        />
-      ))}
-      <span className="sr-only">
-        {shown} of {total} quests claimed
-      </span>
-    </span>
-  )
-}
-
 export interface SquadStandingsProps {
   standings: SquadStanding[]
-  /** The owner sees a remove button on everyone else's row. */
   canRemove?: boolean
   onRemove?: (handle: string) => void
+  onNudge?: (handle: string, kind: SquadNudgeKind) => void
+  nudging?: boolean
 }
 
+const NUDGE_ORDER: SquadNudgeKind[] = ['cheer', 'focus_invite', 'streak_nudge']
+
 /**
- * The week's table: place, handle, XP since Monday, streak, quests. The row
- * that is the student is marked, and is the only one that says "You": every
- * other member is a handle and nothing more.
+ * Weekly squad table: place, handle, live focus status, XP since Monday, streak,
+ * and quick preset nudges. Only handles and server-computed stats are shown.
  */
-export function SquadStandings({ standings, canRemove = false, onRemove }: SquadStandingsProps) {
+export function SquadStandings({
+  standings,
+  canRemove = false,
+  onRemove,
+  onNudge,
+  nudging = false,
+}: SquadStandingsProps) {
   const ranked = rankStandings(standings)
   return (
     <Table>
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className="w-14">Place</TableHead>
+          <TableHead className="w-12">Place</TableHead>
           <TableHead>Member</TableHead>
+          <TableHead>Status</TableHead>
           <TableHead className="text-right">XP this week</TableHead>
           <TableHead className="text-right">Streak</TableHead>
-          <TableHead>Quests</TableHead>
-          {canRemove ? (
-            <TableHead className="w-12">
-              <span className="sr-only">Remove</span>
-            </TableHead>
-          ) : null}
+          <TableHead className="w-20 text-right">
+            <span className="sr-only">Actions</span>
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -77,6 +70,16 @@ export function SquadStandings({ standings, canRemove = false, onRemove }: Squad
                 ) : null}
               </span>
             </TableCell>
+            <TableCell>
+              {row.isFocusing ? (
+                <span className="text-success inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap">
+                  <span aria-hidden className="bg-success size-2 animate-pulse rounded-full" />
+                  {row.focusMode === 'deep_work' ? 'Deep work' : 'Pomodoro'}
+                </span>
+              ) : (
+                <span className="text-muted-foreground text-xs">Idle</span>
+              )}
+            </TableCell>
             <TableCell className="text-xp text-right font-semibold tabular-nums">
               {row.weeklyXp.toLocaleString()}
             </TableCell>
@@ -94,12 +97,31 @@ export function SquadStandings({ standings, canRemove = false, onRemove }: Squad
                 </span>
               )}
             </TableCell>
-            <TableCell>
-              <QuestDots claimed={row.questsClaimed.length} />
-            </TableCell>
-            {canRemove ? (
-              <TableCell className="text-right">
-                {row.isMe ? null : (
+            <TableCell className="text-right">
+              <div className="inline-flex items-center justify-end gap-1">
+                {!row.isMe && onNudge ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={nudging}
+                        aria-label={`Nudge ${row.handle}`}
+                      >
+                        <Send className="size-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {NUDGE_ORDER.map((kind) => (
+                        <DropdownMenuItem key={kind} onSelect={() => onNudge(row.handle, kind)}>
+                          <span aria-hidden>{SQUAD_NUDGE_META[kind].emoji}</span>
+                          {SQUAD_NUDGE_META[kind].label}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+                {canRemove && !row.isMe ? (
                   <ConfirmDialog
                     trigger={
                       <Button variant="ghost" size="icon-sm" aria-label={`Remove ${row.handle} from the squad`}>
@@ -112,9 +134,9 @@ export function SquadStandings({ standings, canRemove = false, onRemove }: Squad
                     destructive
                     onConfirm={() => onRemove?.(row.handle)}
                   />
-                )}
-              </TableCell>
-            ) : null}
+                ) : null}
+              </div>
+            </TableCell>
           </TableRow>
         ))}
       </TableBody>

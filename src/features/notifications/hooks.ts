@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as React from 'react'
 import { useAuth } from '@/app/providers/auth-provider'
-import { useAssignments } from '@/features/assignments/hooks'
-import { useCalendarEvents } from '@/features/calendar/hooks'
 import { useRealtimeTable } from '@/hooks/use-realtime'
 import { queryKeys } from '@/lib/query-keys'
+import { todayKey } from '@/lib/utils'
+import { habitsService } from '@/services/habits-service'
 import { notificationsService } from '@/services/notifications-service'
 
 export function useNotifications() {
@@ -40,31 +40,34 @@ export function useNotificationActions() {
 }
 
 /**
- * Generates today's assignment/exam reminders once per app session,
- * after the underlying data has loaded.
+ * Generates today's habit & streak-at-risk reminders once per app session.
  */
 export function useReminderGeneration() {
   const { user, profile } = useAuth()
   const queryClient = useQueryClient()
-  const { data: assignments } = useAssignments()
-  const { data: events } = useCalendarEvents()
   const ranRef = React.useRef(false)
 
   React.useEffect(() => {
-    if (ranRef.current) return
-    if (!user || !profile || !assignments || !events) return
+    if (ranRef.current || !user || !profile) return
     ranRef.current = true
-    void notificationsService
-      .generateReminders(user.id, {
-        assignments,
-        events,
-        prefs: profile.notification_prefs,
-      })
+    const today = todayKey()
+    void Promise.all([
+      habitsService.list(user.id),
+      habitsService.listLogs(user.id, today, today),
+    ])
+      .then(([habits, habitLogs]) =>
+        notificationsService.generateReminders(user.id, {
+          profile,
+          habits,
+          habitLogs,
+          prefs: profile.notification_prefs,
+        }),
+      )
       .then((fresh) => {
         if (fresh.length > 0) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.notifications(user.id) })
         }
       })
       .catch((error) => console.error('[reminders]', error))
-  }, [user, profile, assignments, events, queryClient])
+  }, [user, profile, queryClient])
 }

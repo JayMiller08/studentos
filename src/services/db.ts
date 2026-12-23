@@ -144,9 +144,11 @@ function applyFilters(query: any, filters: Filter[] | undefined): any {
       case 'in':
         q = q.in(f.column, f.value as unknown[])
         break
-      case 'like':
-        q = q.ilike(f.column, `%${String(f.value)}%`)
+      case 'like': {
+        const escaped = String(f.value).replace(/[\\%_]/g, '\\$&')
+        q = q.ilike(f.column, `%${escaped}%`)
         break
+      }
       case 'is':
         q = q.is(f.column, f.value)
         break
@@ -159,21 +161,46 @@ function supabaseTable<Row extends Identifiable>(tableName: string): TableClient
   const client = supabase!
   return {
     async list(options: ListOptions = {}) {
-      let query: any = client.from(tableName).select('*')
-      query = applyFilters(query, options.filters)
-      if (options.orderBy) {
-        query = query.order(options.orderBy.column, {
-          ascending: options.orderBy.ascending ?? true,
-        })
+      // Explicit caller range/limit: single page fetch.
+      if (options.offset !== undefined || options.limit !== undefined) {
+        let query: any = client.from(tableName).select('*')
+        query = applyFilters(query, options.filters)
+        if (options.orderBy) {
+          query = query.order(options.orderBy.column, {
+            ascending: options.orderBy.ascending ?? true,
+          })
+        }
+        if (options.offset !== undefined) {
+          query = query.range(options.offset, options.offset + (options.limit ?? 1000) - 1)
+        } else if (options.limit !== undefined) {
+          query = query.limit(options.limit)
+        }
+        const { data, error } = await query
+        if (error) throw new DbError(tableName, 'list', error.message, error.code)
+        return (data ?? []) as Row[]
       }
-      if (options.offset !== undefined) {
-        query = query.range(options.offset, options.offset + (options.limit ?? 1000) - 1)
-      } else if (options.limit !== undefined) {
-        query = query.limit(options.limit)
+
+      // Auto-paginate unpaged reads so long-term histories never silently truncate at 1,000 rows.
+      const PAGE_SIZE = 1000
+      const MAX_PAGES = 10
+      const all: Row[] = []
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        let query: any = client.from(tableName).select('*')
+        query = applyFilters(query, options.filters)
+        if (options.orderBy) {
+          query = query.order(options.orderBy.column, {
+            ascending: options.orderBy.ascending ?? true,
+          })
+        }
+        const from = page * PAGE_SIZE
+        query = query.range(from, from + PAGE_SIZE - 1)
+        const { data, error } = await query
+        if (error) throw new DbError(tableName, 'list', error.message, error.code)
+        const chunk = (data ?? []) as Row[]
+        all.push(...chunk)
+        if (chunk.length < PAGE_SIZE) break
       }
-      const { data, error } = await query
-      if (error) throw new DbError(tableName, 'list', error.message, error.code)
-      return (data ?? []) as Row[]
+      return all
     },
 
     async get(id: string) {

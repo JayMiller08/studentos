@@ -19,6 +19,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { OAuthButtons } from '@/features/auth/oauth-buttons'
 import { registerSchema, type RegisterValues } from '@/features/auth/schemas'
+import { takePendingRedirect } from '@/lib/pending-redirect'
 
 function passwordStrength(password: string): { score: 0 | 1 | 2 | 3; label: string } {
   let score: 0 | 1 | 2 | 3 = 0
@@ -54,7 +55,7 @@ export function RegisterPage() {
       if (needsVerification) {
         navigate(`/auth/verify-email?email=${encodeURIComponent(values.email)}`, { replace: true })
       } else {
-        navigate('/onboarding', { replace: true })
+        navigate(takePendingRedirect() ?? '/onboarding', { replace: true })
       }
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Unable to create your account')
@@ -65,7 +66,7 @@ export function RegisterPage() {
     <Card>
       <CardHeader className="text-center">
         <CardTitle className="text-xl">Create your account</CardTitle>
-        <CardDescription>Join thousands of students who always know what's next</CardDescription>
+        <CardDescription>Free focus timers, habits, streaks, and small accountability squads</CardDescription>
       </CardHeader>
       <CardContent>
         <Form {...form}>
@@ -144,7 +145,14 @@ export function RegisterPage() {
                       <Checkbox checked={field.value} onCheckedChange={field.onChange} />
                     </FormControl>
                     <FormLabel className="text-muted-foreground font-normal">
-                      I agree to the Terms of Service and Privacy Policy
+                      I agree to the{' '}
+                      <Link to="/terms" className="text-primary underline underline-offset-2">
+                        Terms of Service
+                      </Link>{' '}
+                      and{' '}
+                      <Link to="/privacy" className="text-primary underline underline-offset-2">
+                        Privacy Policy
+                      </Link>
                     </FormLabel>
                   </div>
                   <FormMessage />

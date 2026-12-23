@@ -18,16 +18,23 @@ export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
   longBreakEvery: 4,
 }
 
-const SETTINGS_KEY = 'studentos.focus.settings'
-const STATE_KEY = 'studentos.focus.state'
+function settingsKey(userId?: string): string {
+  return userId ? `studentos.focus.${userId}.settings` : 'studentos.focus.settings'
+}
+
+function stateKey(userId?: string): string {
+  return userId ? `studentos.focus.${userId}.state` : 'studentos.focus.state'
+}
 
 export interface PersistedTimerState {
   phase: PomodoroPhase
   status: TimerStatus
-  /** Epoch ms when the current phase ends (running) . */
+  /** Epoch ms when the current phase ends (running). */
   endsAt: number | null
   /** Remaining ms (paused). */
   remainingMs: number | null
+  /** Planned duration captured when the phase began (immune to mid-session setting edits). */
+  plannedMs: number | null
   startedAtIso: string | null
   completedFocusCount: number
   distractions: number
@@ -38,14 +45,15 @@ const INITIAL_STATE: PersistedTimerState = {
   status: 'idle',
   endsAt: null,
   remainingMs: null,
+  plannedMs: null,
   startedAtIso: null,
   completedFocusCount: 0,
   distractions: 0,
 }
 
-function loadSettings(): PomodoroSettings {
+function loadSettings(userId?: string): PomodoroSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY)
+    const raw = localStorage.getItem(settingsKey(userId))
     if (!raw) return DEFAULT_POMODORO_SETTINGS
     return { ...DEFAULT_POMODORO_SETTINGS, ...(JSON.parse(raw) as Partial<PomodoroSettings>) }
   } catch {
@@ -53,13 +61,21 @@ function loadSettings(): PomodoroSettings {
   }
 }
 
-function loadState(): PersistedTimerState {
+function loadState(userId?: string): PersistedTimerState {
   try {
-    const raw = localStorage.getItem(STATE_KEY)
+    const raw = localStorage.getItem(stateKey(userId))
     if (!raw) return INITIAL_STATE
     return { ...INITIAL_STATE, ...(JSON.parse(raw) as Partial<PersistedTimerState>) }
   } catch {
     return INITIAL_STATE
+  }
+}
+
+function writeStorage(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Blocked or full storage must never crash the running timer.
   }
 }
 
@@ -88,7 +104,7 @@ function chime() {
     oscillator.stop(ctx.currentTime + 1.3)
     oscillator.onended = () => void ctx.close()
   } catch {
-    // Sound is a nicety — never break the timer over it.
+    // Sound is optional.
   }
 }
 
@@ -102,31 +118,15 @@ export interface CompletedPhase {
 }
 
 interface UsePomodoroOptions {
-  onPhaseComplete: (result: CompletedPhase) => void
+  userId?: string
+  onPhaseComplete: (result: CompletedPhase) => void | Promise<unknown>
 }
 
-/**
- * How late a finished phase can be noticed and still earn a chime.
- *
- * Browsers throttle timers in background tabs to roughly once a minute, so a
- * phase that ends while the tab is hidden is legitimately noticed up to a
- * minute late — and that is exactly when the chime is useful. Anything later
- * means the timer wasn't running at all (the student was on another page), and
- * a chime on arrival, or two for a focus block and its break, is just noise.
- */
 const STALE_CHIME_MS = 90_000
 
 /**
- * The timer state once the running phase has run out.
- *
- * A finished focus block rolls straight into its break. The break is part of
- * the method, and a student who has to come back and press Start in order to
- * rest usually doesn't. It is timed from when the focus block was *due* to end,
- * not from when this runs, so someone returning forty minutes later finds that
- * break already over instead of a fresh one starting on the spot.
- *
- * A finished break does not start the next focus block. Rest can begin by
- * itself; work should be chosen.
+ * Pure transition once a running phase completes.
+ * Finished focus rolls straight into its break; finished breaks wait for the user.
  */
 export function nextStateAfter(
   prev: PersistedTimerState,
@@ -138,12 +138,14 @@ export function nextStateAfter(
     const completedFocusCount = prev.completedFocusCount + 1
     const breakPhase: PomodoroPhase =
       completedFocusCount % Math.max(1, settings.longBreakEvery) === 0 ? 'long_break' : 'short_break'
+    const breakMs = phaseMinutes(breakPhase, settings) * 60_000
     return {
       ...prev,
       phase: breakPhase,
       status: 'running',
-      endsAt: endedAt + phaseMinutes(breakPhase, settings) * 60_000,
+      endsAt: endedAt + breakMs,
       remainingMs: null,
+      plannedMs: breakMs,
       startedAtIso: new Date(endedAt).toISOString(),
       completedFocusCount,
       distractions: 0,
@@ -156,35 +158,36 @@ export function nextStateAfter(
     status: 'idle',
     endsAt: null,
     remainingMs: null,
+    plannedMs: null,
     startedAtIso: null,
     distractions: 0,
   }
 }
 
-/**
- * Pomodoro engine. Wall-clock based (survives tab sleep & reloads via
- * localStorage); emits `onPhaseComplete` exactly once per finished focus
- * block so the caller can persist it. Breaks run themselves — see `nextStateAfter`.
- */
-export function usePomodoro({ onPhaseComplete }: UsePomodoroOptions) {
-  const [settings, setSettingsState] = React.useState<PomodoroSettings>(loadSettings)
-  const [state, setState] = React.useState<PersistedTimerState>(loadState)
+export function usePomodoro({ userId, onPhaseComplete }: UsePomodoroOptions) {
+  const [settings, setSettingsState] = React.useState<PomodoroSettings>(() => loadSettings(userId))
+  const [state, setState] = React.useState<PersistedTimerState>(() => loadState(userId))
   const [now, setNow] = React.useState(() => Date.now())
-  /**
-   * The `endsAt` of the phase whose completion has already been handled.
-   *
-   * Keyed on the phase rather than a true/false flag because completions now
-   * chain: a finished focus block starts its break, and that break has to be
-   * able to finish in turn. A flag set when focus ended would still be set when
-   * the break ran out, and the break would never end.
-   */
+
+  const stateRef = React.useRef(state)
+  stateRef.current = state
   const handledEndsAtRef = React.useRef<number | null>(null)
   const onPhaseCompleteRef = React.useRef(onPhaseComplete)
   onPhaseCompleteRef.current = onPhaseComplete
 
+  // Reload user-scoped state cleanly if the signed-in account changes.
+  const prevUserIdRef = React.useRef(userId)
   React.useEffect(() => {
-    localStorage.setItem(STATE_KEY, JSON.stringify(state))
-  }, [state])
+    if (prevUserIdRef.current === userId) return
+    prevUserIdRef.current = userId
+    handledEndsAtRef.current = null
+    setSettingsState(loadSettings(userId))
+    setState(loadState(userId))
+  }, [userId])
+
+  React.useEffect(() => {
+    writeStorage(stateKey(userId), state)
+  }, [state, userId])
 
   React.useEffect(() => {
     if (state.status !== 'running') return
@@ -192,7 +195,10 @@ export function usePomodoro({ onPhaseComplete }: UsePomodoroOptions) {
     return () => clearInterval(interval)
   }, [state.status])
 
-  const totalMs = phaseMinutes(state.phase, settings) * 60_000
+  const totalMs =
+    state.status !== 'idle' && state.plannedMs !== null
+      ? state.plannedMs
+      : phaseMinutes(state.phase, settings) * 60_000
   const remainingMs =
     state.status === 'running' && state.endsAt !== null
       ? Math.max(0, state.endsAt - now)
@@ -200,9 +206,6 @@ export function usePomodoro({ onPhaseComplete }: UsePomodoroOptions) {
         ? state.remainingMs
         : totalMs
 
-  // Phase completion. Completions chain: a finished focus block starts its
-  // break, and a break that has also run out — the student was away — is
-  // completed on the very next pass.
   React.useEffect(() => {
     if (state.status !== 'running' || state.endsAt === null || remainingMs > 0) return
     if (handledEndsAtRef.current === state.endsAt) return
@@ -210,15 +213,16 @@ export function usePomodoro({ onPhaseComplete }: UsePomodoroOptions) {
 
     const finishedPhase = state.phase
     const endedAt = state.endsAt
-    const planned = phaseMinutes(finishedPhase, settings)
+    const plannedMs = state.plannedMs ?? phaseMinutes(finishedPhase, settings) * 60_000
+    const planned = Math.max(1, Math.round(plannedMs / 60_000))
     if (Date.now() - endedAt < STALE_CHIME_MS) chime()
 
     if (finishedPhase === 'focus') {
-      onPhaseCompleteRef.current({
+      void onPhaseCompleteRef.current({
         phase: finishedPhase,
         plannedMinutes: planned,
         actualMinutes: planned,
-        startedAtIso: state.startedAtIso ?? new Date(endedAt - planned * 60_000).toISOString(),
+        startedAtIso: state.startedAtIso ?? new Date(endedAt - plannedMs).toISOString(),
         distractions: state.distractions,
         completed: true,
       })
@@ -228,18 +232,21 @@ export function usePomodoro({ onPhaseComplete }: UsePomodoroOptions) {
   }, [remainingMs, state, settings])
 
   const start = React.useCallback(() => {
-    setNow(Date.now())
+    const t = Date.now()
+    setNow(t)
     setState((prev) => {
-      const duration =
-        prev.status === 'paused' && prev.remainingMs !== null
-          ? prev.remainingMs
+      const plannedMs =
+        prev.status === 'paused' && prev.plannedMs !== null
+          ? prev.plannedMs
           : phaseMinutes(prev.phase, settings) * 60_000
+      const duration = prev.status === 'paused' && prev.remainingMs !== null ? prev.remainingMs : plannedMs
       return {
         ...prev,
         status: 'running',
-        endsAt: Date.now() + duration,
+        endsAt: t + duration,
         remainingMs: null,
-        startedAtIso: prev.startedAtIso ?? new Date().toISOString(),
+        plannedMs,
+        startedAtIso: prev.startedAtIso ?? new Date(t).toISOString(),
       }
     })
   }, [settings])
@@ -260,47 +267,60 @@ export function usePomodoro({ onPhaseComplete }: UsePomodoroOptions) {
     }))
   }, [])
 
-  /** Skip to the next phase; partial focus time still gets logged. */
+  /** Skip to the next phase; computes partial completion outside setState to stay StrictMode-safe. */
   const skip = React.useCallback(() => {
-    setState((prev) => {
-      if (prev.phase === 'focus' && prev.status !== 'idle' && prev.startedAtIso) {
-        const elapsedMs =
-          prev.status === 'running' && prev.endsAt !== null
-            ? phaseMinutes('focus', settings) * 60_000 - Math.max(0, prev.endsAt - Date.now())
-            : phaseMinutes('focus', settings) * 60_000 - (prev.remainingMs ?? 0)
-        const actualMinutes = Math.round(elapsedMs / 60_000)
-        if (actualMinutes >= 1) {
-          onPhaseCompleteRef.current({
-            phase: 'focus',
-            plannedMinutes: settings.focusMinutes,
-            actualMinutes,
-            startedAtIso: prev.startedAtIso,
-            distractions: prev.distractions,
-            completed: false,
-          })
+    const prev = stateRef.current
+    const currentNow = Date.now()
+    let pending: CompletedPhase | null = null
+
+    if (prev.phase === 'focus' && prev.status !== 'idle' && prev.startedAtIso) {
+      const plannedMs = prev.plannedMs ?? phaseMinutes('focus', settings) * 60_000
+      const remaining =
+        prev.status === 'running' && prev.endsAt !== null
+          ? Math.max(0, prev.endsAt - currentNow)
+          : Math.max(0, prev.remainingMs ?? 0)
+      const elapsedMs = Math.max(0, plannedMs - remaining)
+      const actualMinutes = Math.floor(elapsedMs / 60_000)
+      if (actualMinutes >= 1) {
+        pending = {
+          phase: 'focus',
+          plannedMinutes: Math.max(1, Math.round(plannedMs / 60_000)),
+          actualMinutes,
+          startedAtIso: prev.startedAtIso,
+          distractions: prev.distractions,
+          completed: false,
         }
       }
-      const nextPhase: PomodoroPhase = prev.phase === 'focus' ? 'short_break' : 'focus'
-      return {
-        ...prev,
-        phase: nextPhase,
-        status: 'idle',
-        endsAt: null,
-        remainingMs: null,
-        startedAtIso: null,
-        distractions: 0,
-      }
+    }
+
+    const nextPhase: PomodoroPhase = prev.phase === 'focus' ? 'short_break' : 'focus'
+    setState({
+      ...prev,
+      phase: nextPhase,
+      status: 'idle',
+      endsAt: null,
+      remainingMs: null,
+      plannedMs: null,
+      startedAtIso: null,
+      distractions: 0,
     })
+
+    if (pending) {
+      void onPhaseCompleteRef.current(pending)
+    }
   }, [settings])
 
   const addDistraction = React.useCallback(() => {
     setState((prev) => ({ ...prev, distractions: prev.distractions + 1 }))
   }, [])
 
-  const setSettings = React.useCallback((next: PomodoroSettings) => {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(next))
-    setSettingsState(next)
-  }, [])
+  const setSettings = React.useCallback(
+    (next: PomodoroSettings) => {
+      writeStorage(settingsKey(userId), next)
+      setSettingsState(next)
+    },
+    [userId],
+  )
 
   return {
     settings,
@@ -309,6 +329,8 @@ export function usePomodoro({ onPhaseComplete }: UsePomodoroOptions) {
     status: state.status,
     remainingMs,
     totalMs,
+    endsAt: state.endsAt,
+    startedAtIso: state.startedAtIso,
     completedFocusCount: state.completedFocusCount,
     distractions: state.distractions,
     start,

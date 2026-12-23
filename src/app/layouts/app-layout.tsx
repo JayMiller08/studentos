@@ -1,7 +1,7 @@
-import { Flame, LogOut, Menu, Settings as SettingsIcon, User } from 'lucide-react'
+import { Flame, LogOut, Menu, Settings as SettingsIcon } from 'lucide-react'
 import * as React from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { MOBILE_NAV_ITEMS, navSectionsForRole, type NavItem } from '@/app/navigation'
+import { MOBILE_NAV_ITEMS, NAV_SECTIONS, type NavItem } from '@/app/navigation'
 import { useAuth } from '@/app/providers/auth-provider'
 import { XpBar } from '@/components/ui/xp-bar'
 import { effectiveStreak } from '@/lib/streak'
@@ -31,11 +31,9 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/s
 import { cn, getInitials } from '@/lib/utils'
 
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
-  const { profile } = useAuth()
-  const sections = navSectionsForRole(profile?.role)
   return (
     <nav aria-label="Main navigation" className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 py-4">
-      {sections.map((section) => (
+      {NAV_SECTIONS.map((section) => (
         <div key={section.label ?? 'root'} className="flex flex-col gap-0.5">
           {section.label ? (
             <p className="text-muted-foreground px-3 pb-1.5 text-[11px] font-semibold tracking-[0.14em] uppercase">
@@ -173,9 +171,6 @@ function UserMenu() {
           <span className="text-muted-foreground truncate text-xs font-normal">{user?.email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => navigate('/app/settings')}>
-          <User /> Profile
-        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => navigate('/app/settings')}>
           <SettingsIcon /> Settings
         </DropdownMenuItem>

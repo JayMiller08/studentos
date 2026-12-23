@@ -21,33 +21,13 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { GOAL_OPTIONS, MAX_GOALS } from '@/lib/goals'
-import { SA_INSTITUTIONS } from '@/lib/institutions'
+import { takePendingRedirect } from '@/lib/pending-redirect'
 import { cn } from '@/lib/utils'
-
-const stepOneSchema = z.object({
-  fullName: z.string().trim().min(2, 'Enter your name').max(80),
-  university: z.string().trim().min(1, 'Select your institution').max(120),
-  degree: z.string().trim().min(2, 'Enter your degree or programme').max(120),
-})
-type StepOneValues = z.infer<typeof stepOneSchema>
-
-const stepTwoSchema = z.object({
-  semester: z.string().min(1, 'Select your semester'),
-  timezone: z.string().min(1, 'Select your timezone'),
-})
-type StepTwoValues = z.infer<typeof stepTwoSchema>
 
 function detectTimezone(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
     return 'UTC'
   }
@@ -61,29 +41,32 @@ function timezoneOptions(): string[] {
   }
 }
 
-const STEPS = ['About you', 'Your studies', 'Your goals'] as const
+const VALID_TIMEZONES = new Set(timezoneOptions())
+
+const stepOneSchema = z.object({
+  fullName: z.string().trim().min(2, 'Enter your name').max(80),
+  timezone: z
+    .string()
+    .trim()
+    .min(1, 'Select your timezone')
+    .refine((value) => value === 'UTC' || VALID_TIMEZONES.has(value), 'Pick a valid timezone from the list'),
+})
+type StepOneValues = z.infer<typeof stepOneSchema>
+
+const STEPS = ['About you', 'Your goals'] as const
 
 export function OnboardingPage() {
   const { profile, updateProfile } = useAuth()
   const navigate = useNavigate()
   const [step, setStep] = React.useState(0)
   const [saving, setSaving] = React.useState(false)
-  const [selectedGoals, setSelectedGoals] = React.useState<string[]>(profile?.goals ?? [])
+  const [selectedGoals, setSelectedGoals] = React.useState<string[]>(profile?.goals ?? ['focus'])
 
-  const stepOneForm = useForm<StepOneValues>({
+  const form = useForm<StepOneValues>({
     resolver: zodResolver(stepOneSchema),
     defaultValues: {
       fullName: profile?.full_name ?? '',
-      university: profile?.university ?? '',
-      degree: profile?.degree ?? '',
-    },
-  })
-
-  const stepTwoForm = useForm<StepTwoValues>({
-    resolver: zodResolver(stepTwoSchema),
-    defaultValues: {
-      semester: profile?.semester ? String(profile.semester) : '1',
-      timezone: profile?.timezone || detectTimezone(),
+      timezone: profile?.timezone && profile.timezone !== 'UTC' ? profile.timezone : detectTimezone(),
     },
   })
 
@@ -98,19 +81,15 @@ export function OnboardingPage() {
   async function completeOnboarding() {
     setSaving(true)
     try {
-      const stepOne = stepOneForm.getValues()
-      const stepTwo = stepTwoForm.getValues()
+      const values = form.getValues()
       await updateProfile({
-        full_name: stepOne.fullName,
-        university: stepOne.university || null,
-        degree: stepOne.degree || null,
-        semester: Number(stepTwo.semester),
-        timezone: stepTwo.timezone,
+        full_name: values.fullName,
+        timezone: values.timezone,
         goals: selectedGoals,
         onboarding_completed: true,
       })
       toast.success("You're all set — welcome to StudentOS!")
-      navigate('/app', { replace: true })
+      navigate(takePendingRedirect() ?? '/app', { replace: true })
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to save your profile')
     } finally {
@@ -121,17 +100,21 @@ export function OnboardingPage() {
   const timezones = React.useMemo(timezoneOptions, [])
 
   return (
-    // `isolate` keeps the aurora's negative z-index inside this page instead of
-    // behind the body's own backdrop.
     <div className="relative isolate flex min-h-dvh flex-col">
       <Aurora />
       <header className="flex h-16 items-center justify-center">
         <Logo />
       </header>
 
-      {/* Step indicator */}
       <div className="mx-auto w-full max-w-md px-4">
-        <div className="mb-2 flex items-center gap-2" role="progressbar" aria-valuenow={step + 1} aria-valuemin={1} aria-valuemax={STEPS.length} aria-label="Onboarding progress">
+        <div
+          className="mb-2 flex items-center gap-2"
+          role="progressbar"
+          aria-valuenow={step + 1}
+          aria-valuemin={1}
+          aria-valuemax={STEPS.length}
+          aria-label="Onboarding progress"
+        >
           {STEPS.map((label, index) => (
             <React.Fragment key={label}>
               <div
@@ -169,111 +152,28 @@ export function OnboardingPage() {
           {step === 0 ? (
             <Card className="shadow-e3">
               <CardContent className="pt-1">
-                <h1 className="mb-1 text-2xl font-semibold tracking-tight">Tell us about you</h1>
+                <h1 className="mb-1 text-2xl font-semibold tracking-tight">Welcome to StudentOS</h1>
                 <p className="text-muted-foreground mb-5 text-sm">
-                  This personalizes your dashboard and schedule.
+                  Your timezone keeps daily habits, streaks, and squad weeks accurate.
                 </p>
-                <Form {...stepOneForm}>
-                  <form
-                    className="space-y-4"
-                    onSubmit={stepOneForm.handleSubmit(() => setStep(1))}
-                    noValidate
-                  >
+                <Form {...form}>
+                  <form className="space-y-4" onSubmit={form.handleSubmit(() => setStep(1))} noValidate>
                     <FormField
-                      control={stepOneForm.control}
+                      control={form.control}
                       name="fullName"
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel>Full name</FormLabel>
+                          <FormLabel>Display name</FormLabel>
                           <FormControl>
-                            <Input autoComplete="name" {...field} />
+                            <Input autoComplete="name" placeholder="Alex" {...field} />
                           </FormControl>
+                          <FormDescription>Only you see this — squads use a separate handle.</FormDescription>
                           <FormMessage />
                         </FormItem>
                       )}
                     />
                     <FormField
-                      control={stepOneForm.control}
-                      name="university"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Institution</FormLabel>
-                          <Select value={field.value} onValueChange={field.onChange}>
-                            <FormControl>
-                              <SelectTrigger className="w-full">
-                                <SelectValue placeholder="Select your institution" />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent>
-                              {SA_INSTITUTIONS.map((name) => (
-                                <SelectItem key={name} value={name}>
-                                  {name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={stepOneForm.control}
-                      name="degree"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Degree or programme</FormLabel>
-                          <FormControl>
-                            <Input placeholder="BSc Computer Science" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <Button type="submit" className="w-full">
-                      Continue <ArrowRight />
-                    </Button>
-                  </form>
-                </Form>
-              </CardContent>
-            </Card>
-          ) : null}
-
-          {step === 1 ? (
-            <Card className="shadow-e3">
-              <CardContent className="pt-1">
-                <h1 className="mb-1 text-2xl font-semibold tracking-tight">Your studies</h1>
-                <p className="text-muted-foreground mb-5 text-sm">
-                  Deadlines and reminders use your timezone.
-                </p>
-                <Form {...stepTwoForm}>
-                  <form
-                    className="space-y-4"
-                    onSubmit={stepTwoForm.handleSubmit(() => setStep(2))}
-                    noValidate
-                  >
-                    <FormField
-                      control={stepTwoForm.control}
-                      name="semester"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Current semester</FormLabel>
-                          <Select value={field.value} onValueChange={field.onChange}>
-                            <FormControl>
-                              <SelectTrigger className="w-full">
-                                <SelectValue placeholder="Select semester" />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent>
-                              <SelectItem value="1">Semester 1</SelectItem>
-                              <SelectItem value="2">Semester 2</SelectItem>
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={stepTwoForm.control}
+                      control={form.control}
                       name="timezone"
                       render={({ field }) => (
                         <FormItem>
@@ -286,26 +186,19 @@ export function OnboardingPage() {
                               <option key={tz} value={tz} />
                             ))}
                           </datalist>
-                          <FormDescription>Detected automatically — change if needed</FormDescription>
+                          <FormDescription>Detected automatically — change if needed.</FormDescription>
                           <FormMessage />
                         </FormItem>
                       )}
                     />
-                    <div className="flex gap-2">
-                      <Button type="button" variant="outline" onClick={() => setStep(0)}>
-                        <ArrowLeft /> Back
-                      </Button>
-                      <Button type="submit" className="flex-1">
-                        Continue <ArrowRight />
-                      </Button>
-                    </div>
+                    <Button type="submit" className="w-full">
+                      Continue <ArrowRight />
+                    </Button>
                   </form>
                 </Form>
               </CardContent>
             </Card>
-          ) : null}
-
-          {step === 2 ? (
+          ) : (
             <Card className="shadow-e3">
               <CardContent className="pt-1">
                 <h1 className="mb-1 text-2xl font-semibold tracking-tight">What are your goals?</h1>
@@ -325,9 +218,7 @@ export function OnboardingPage() {
                         disabled={disabled}
                         className={cn(
                           'flex w-full items-center gap-3 rounded-xl border p-4 text-left transition-colors',
-                          selected
-                            ? 'border-primary bg-primary/5'
-                            : 'hover:bg-accent disabled:opacity-40',
+                          selected ? 'border-primary bg-primary/5' : 'hover:bg-accent disabled:opacity-40',
                         )}
                       >
                         <span aria-hidden className="text-xl">
@@ -353,7 +244,7 @@ export function OnboardingPage() {
                   </p>
                 ) : null}
                 <div className="mt-5 flex gap-2">
-                  <Button type="button" variant="outline" onClick={() => setStep(1)}>
+                  <Button type="button" variant="outline" onClick={() => setStep(0)}>
                     <ArrowLeft /> Back
                   </Button>
                   <Button
@@ -367,7 +258,7 @@ export function OnboardingPage() {
                 </div>
               </CardContent>
             </Card>
-          ) : null}
+          )}
         </motion.div>
       </main>
     </div>
