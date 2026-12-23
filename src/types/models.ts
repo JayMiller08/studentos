@@ -18,6 +18,32 @@ export interface UserOwnedRow extends BaseRow {
 export type Plan = 'free' | 'pro' | 'elite'
 export type Role = 'student' | 'admin'
 
+export type BannerThemeId =
+  | 'aurora'
+  | 'midnight'
+  | 'ember'
+  | 'mint'
+  | 'solar'
+  | 'cosmic'
+  | 'ocean'
+  | 'ink'
+
+export type ProfileKudosKind = 'fire' | 'clap' | 'bolt' | 'target'
+
+export interface ProfileVisibility {
+  show_heatmap: boolean
+  show_badges: boolean
+  show_focus_hours: boolean
+  show_activity: boolean
+}
+
+export const DEFAULT_PROFILE_VISIBILITY: ProfileVisibility = {
+  show_heatmap: true,
+  show_badges: true,
+  show_focus_hours: true,
+  show_activity: true,
+}
+
 // ── Profile & settings ───────────────────────────────────────────────────
 
 export interface NotificationPrefs {
@@ -70,6 +96,13 @@ export interface Profile extends BaseRow {
   tour_replay_hint: boolean
   notification_prefs: NotificationPrefs
   language: string
+  bio?: string | null
+  status_emoji?: string | null
+  status_text?: string | null
+  banner_theme?: BannerThemeId
+  avatar_preset?: string | null
+  pinned_badges?: string[]
+  profile_visibility?: ProfileVisibility
 }
 
 // ── Focus ────────────────────────────────────────────────────────────────
@@ -145,12 +178,16 @@ export interface AppNotification extends UserOwnedRow {
 
 // ── Gamification ─────────────────────────────────────────────────────────
 
+export type BadgeCategory = 'focus' | 'habits' | 'streak' | 'social'
+
 export interface BadgeDef {
   id: string
   name: string
   description: string
   emoji: string
   xp_reward: number
+  hidden?: boolean
+  category?: BadgeCategory
 }
 
 export interface Achievement extends UserOwnedRow {

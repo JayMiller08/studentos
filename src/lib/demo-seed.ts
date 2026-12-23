@@ -7,6 +7,8 @@ import { ACTIVITY_RULES } from '@/services/gamification-service'
 const SEED_FLAG = 'studentos.demo.seeded.v2'
 const SQUAD_FLAG = 'studentos.demo.seeded.squad.v2'
 const PEERS_FLAG = 'studentos.demo.seeded.peers.v1'
+const SOCIAL_PROFILES_FLAG = 'studentos.demo.seeded.social.v1'
+const HIDDEN_BADGES_FLAG = 'studentos.demo.seeded.hidden_badges.v1'
 
 function readFlag(key: string): boolean {
   try {
@@ -37,6 +39,8 @@ export function ensureDemoSeed(userId: string): void {
   seedCore(userId)
   seedSquad(userId)
   seedPeerProfiles()
+  seedSocialProfiles(userId)
+  seedHiddenBadges(userId)
 }
 
 function seedCore(userId: string): void {
@@ -270,4 +274,220 @@ function seedPeerProfiles(): void {
       language: 'en',
     })
   }
+}
+
+function seedSocialProfiles(userId: string): void {
+  if (readFlag(SOCIAL_PROFILES_FLAG)) return
+  writeFlag(SOCIAL_PROFILES_FLAG)
+
+  const now = new Date()
+  const defaultVis = {
+    show_heatmap: true,
+    show_badges: true,
+    show_focus_hours: true,
+    show_activity: true,
+  }
+
+  const peerEnrichments = [
+    {
+      id: 'demo-peer-thandi',
+      banner_theme: 'ember',
+      avatar_preset: 'flame--ember',
+      bio: 'Final-year Engineering. Protecting my morning Pomodoro streak and pushing for Level 10.',
+      status_emoji: '🍅',
+      status_text: 'Deep in a 25/5 block',
+      goals: ['focus', 'accountability'],
+      pinned_badges: ['first-pomodoro', 'streak-7', 'focus-10h'],
+      badges: [
+        { id: 'first-pomodoro', daysAgo: 28 },
+        { id: 'streak-7', daysAgo: 10 },
+        { id: 'focus-10h', daysAgo: 4 },
+        { id: 'level-5', daysAgo: 2 },
+      ],
+      sessions: [
+        { daysAgo: 0, mins: 75 },
+        { daysAgo: 1, mins: 100 },
+        { daysAgo: 2, mins: 50 },
+        { daysAgo: 3, mins: 75 },
+        { daysAgo: 4, mins: 50 },
+        { daysAgo: 6, mins: 120 },
+        { daysAgo: 8, mins: 60 },
+        { daysAgo: 10, mins: 90 },
+        { daysAgo: 12, mins: 45 },
+        { daysAgo: 14, mins: 75 },
+        { daysAgo: 18, mins: 50 },
+        { daysAgo: 21, mins: 90 },
+        { daysAgo: 25, mins: 50 },
+      ],
+    },
+    {
+      id: 'demo-peer-lebo',
+      banner_theme: 'mint',
+      avatar_preset: 'headset--mint',
+      bio: 'Lo-fi beats, long deep-work blocks, and steady weekly habits.',
+      status_emoji: '🎧',
+      status_text: 'No distractions mode',
+      goals: ['focus', 'balance'],
+      pinned_badges: ['first-pomodoro', 'habit-builder'],
+      badges: [
+        { id: 'first-pomodoro', daysAgo: 24 },
+        { id: 'habit-builder', daysAgo: 7 },
+      ],
+      sessions: [
+        { daysAgo: 0, mins: 50 },
+        { daysAgo: 2, mins: 75 },
+        { daysAgo: 3, mins: 50 },
+        { daysAgo: 5, mins: 25 },
+        { daysAgo: 7, mins: 90 },
+        { daysAgo: 9, mins: 50 },
+        { daysAgo: 13, mins: 60 },
+        { daysAgo: 16, mins: 40 },
+        { daysAgo: 20, mins: 75 },
+      ],
+    },
+    {
+      id: 'demo-peer-sipho',
+      banner_theme: 'ocean',
+      avatar_preset: 'rocket--ocean',
+      bio: 'Just getting started with structured study sprints. Always down for a focus invite.',
+      status_emoji: '☕',
+      status_text: 'Warming up for exam week',
+      goals: ['productivity', 'grades'],
+      pinned_badges: ['first-pomodoro'],
+      badges: [{ id: 'first-pomodoro', daysAgo: 6 }],
+      sessions: [
+        { daysAgo: 1, mins: 25 },
+        { daysAgo: 4, mins: 50 },
+        { daysAgo: 6, mins: 25 },
+      ],
+    },
+    {
+      id: 'demo-peer-zola',
+      banner_theme: 'cosmic',
+      avatar_preset: 'code--cosmic',
+      bio: 'Building side projects and looking for an accountability squad.',
+      status_emoji: '🌙',
+      status_text: 'Open to squad invites',
+      goals: ['accountability', 'focus'],
+      pinned_badges: ['first-pomodoro', 'streak-7'],
+      badges: [
+        { id: 'first-pomodoro', daysAgo: 19 },
+        { id: 'streak-7', daysAgo: 3 },
+      ],
+      sessions: [
+        { daysAgo: 0, mins: 50 },
+        { daysAgo: 1, mins: 50 },
+        { daysAgo: 3, mins: 75 },
+        { daysAgo: 5, mins: 45 },
+        { daysAgo: 11, mins: 60 },
+        { daysAgo: 15, mins: 90 },
+      ],
+    },
+  ]
+
+  for (const peer of peerEnrichments) {
+    if (localDb.get('profiles', peer.id)) {
+      localDb.update('profiles', peer.id, {
+        banner_theme: peer.banner_theme,
+        avatar_preset: peer.avatar_preset,
+        bio: peer.bio,
+        status_emoji: peer.status_emoji,
+        status_text: peer.status_text,
+        goals: peer.goals,
+        pinned_badges: peer.pinned_badges,
+        profile_visibility: defaultVis,
+      })
+    }
+
+    const mine = [{ column: 'user_id', op: 'eq' as const, value: peer.id }]
+    if (localDb.list('achievements', { filters: mine }).length === 0) {
+      for (const badge of peer.badges) {
+        localDb.insert('achievements', {
+          user_id: peer.id,
+          badge_id: badge.id,
+          unlocked_at: subDays(now, badge.daysAgo).toISOString(),
+        })
+      }
+    }
+
+    if (localDb.list('study_sessions', { filters: mine }).length === 0) {
+      for (const s of peer.sessions) {
+        const startedAt = at(subDays(now, s.daysAgo), 15)
+        localDb.insert('study_sessions', {
+          user_id: peer.id,
+          started_at: startedAt,
+          ended_at: at(subDays(now, s.daysAgo), 16),
+          minutes: s.mins,
+          source: 'pomodoro',
+          module_id: null,
+          assignment_id: null,
+          distractions: 0,
+          notes: null,
+        })
+      }
+    }
+  }
+
+  // Ensure the demo user has curated social profile fields too.
+  if (localDb.get('profiles', userId)) {
+    const me = localDb.get<{ id: string; created_at: string; updated_at: string; banner_theme?: string }>(
+      'profiles',
+      userId,
+    )
+    if (!me?.banner_theme) {
+      localDb.update('profiles', userId, {
+        bio: 'CS student building consistent daily focus blocks and protecting the streak.',
+        status_emoji: '🎧',
+        status_text: 'Grinding algorithms',
+        banner_theme: 'aurora',
+        avatar_preset: 'moon--aurora',
+        pinned_badges: ['first-pomodoro', 'streak-7', 'level-5'],
+        profile_visibility: defaultVis,
+      })
+    }
+  }
+
+  // Seed friendly sample kudos reactions so profiles immediately feel alive.
+  if (localDb.list('profile_kudos').length === 0) {
+    const samples = [
+      { sender: 'demo-peer-thandi', recipient: userId, kind: 'fire', hoursAgo: 5 },
+      { sender: 'demo-peer-lebo', recipient: userId, kind: 'clap', hoursAgo: 28 },
+      { sender: 'demo-peer-sipho', recipient: userId, kind: 'target', hoursAgo: 54 },
+      { sender: 'demo-peer-lebo', recipient: 'demo-peer-thandi', kind: 'fire', hoursAgo: 12 },
+      { sender: 'demo-peer-thandi', recipient: 'demo-peer-lebo', kind: 'bolt', hoursAgo: 30 },
+      { sender: 'demo-peer-thandi', recipient: 'demo-peer-zola', kind: 'clap', hoursAgo: 40 },
+    ]
+    for (const k of samples) {
+      localDb.insert('profile_kudos', {
+        sender_user_id: k.sender,
+        recipient_user_id: k.recipient,
+        kind: k.kind,
+        created_at: new Date(now.getTime() - k.hoursAgo * 60 * 60 * 1000).toISOString(),
+      })
+    }
+  }
+}
+
+function seedHiddenBadges(userId: string): void {
+  if (readFlag(HIDDEN_BADGES_FLAG)) return
+  writeFlag(HIDDEN_BADGES_FLAG)
+
+  const now = new Date()
+  const grant = (uid: string, badgeId: string, daysAgo: number) => {
+    const existing = localDb.list<{ id: string; created_at: string; updated_at: string; badge_id: string }>(
+      'achievements',
+      { filters: [{ column: 'user_id', op: 'eq', value: uid }] },
+    )
+    if (!existing.some((row) => row.badge_id === badgeId)) {
+      localDb.insert('achievements', {
+        user_id: uid,
+        badge_id: badgeId,
+        unlocked_at: subDays(now, daysAgo).toISOString(),
+      })
+    }
+  }
+
+  grant(userId, 'night-owl', 3)
+  grant(userId, 'squad-founder', 20)
+  grant('demo-peer-thandi', 'pomodoro-hat-trick', 5)
 }

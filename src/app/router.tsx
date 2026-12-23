@@ -188,6 +188,13 @@ const routes: RouteObject[] = [
         },
       },
       {
+        path: 'profile',
+        lazy: async () => {
+          const { MyProfilePage } = await import('@/features/profile/my-profile-page')
+          return { element: <MyProfilePage /> }
+        },
+      },
+      {
         path: 'settings',
         lazy: async () => {
           const { SettingsPage } = await import('@/features/settings/settings-page')

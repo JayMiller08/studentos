@@ -38,6 +38,7 @@ export function QrScannerDialog({
   const streamRef = React.useRef<MediaStream | null>(null)
   const rafRef = React.useRef<number | null>(null)
   const handledRef = React.useRef(false)
+  const openRef = React.useRef(open)
   const inputId = React.useId()
 
   const [cameraActive, setCameraActive] = React.useState(false)
@@ -65,13 +66,17 @@ export function QrScannerDialog({
   }, [])
 
   React.useEffect(() => {
+    openRef.current = open
     if (!open) {
       stopCamera()
       setError(null)
       setManualValue('')
       handledRef.current = false
     }
-    return () => stopCamera()
+    return () => {
+      openRef.current = false
+      stopCamera()
+    }
   }, [open, stopCamera])
 
   const handleDecodedText = React.useCallback(
@@ -106,6 +111,13 @@ export function QrScannerDialog({
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       })
+      // Dialog may have closed while waiting for camera permission.
+      if (!openRef.current) {
+        for (const track of stream.getTracks()) {
+          track.stop()
+        }
+        return
+      }
       streamRef.current = stream
       const video = videoRef.current
       if (!video) {

@@ -1,4 +1,6 @@
 import QRCode from 'qrcode'
+import { getBannerTheme } from '@/lib/profile-social'
+import type { BannerThemeId } from '@/types/models'
 
 /**
  * Vector QR geometry for crisp inline `<svg>` rendering (no canvas required,
@@ -28,6 +30,7 @@ export interface QrCardOptions {
   statLine: string
   footerText: string
   badgeText?: string
+  bannerTheme?: BannerThemeId
 }
 
 function drawRoundedRect(
@@ -64,11 +67,12 @@ export async function renderQrCardPng(options: QrCardOptions): Promise<Blob> {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Could not create canvas context to render QR card.')
 
-  // Background gradient
+  // Background gradient matched to the profile banner theme
+  const [c1, c2, c3] = getBannerTheme(options.bannerTheme).qrColors
   const bg = ctx.createLinearGradient(0, 0, width, height)
-  bg.addColorStop(0, '#0f172a')
-  bg.addColorStop(0.55, '#1e293b')
-  bg.addColorStop(1, '#1d4ed8')
+  bg.addColorStop(0, c1)
+  bg.addColorStop(0.55, c2)
+  bg.addColorStop(1, c3)
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, width, height)
 

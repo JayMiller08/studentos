@@ -71,6 +71,7 @@ vi.mock('@/features/squad/use-squad-presence', () => ({
 
 const { SquadPage } = await import('@/features/squad/squad-page')
 const { SquadCard } = await import('@/features/squad/squad-card')
+const { CoFocusBar } = await import('@/features/squad/co-focus-bar')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -338,5 +339,47 @@ describe('the dashboard tile', () => {
     const element = render(<SquadCard />)
     expect(element.textContent).toContain('Not in one yet')
     expect(element.querySelector('a')!.getAttribute('href')).toBe('/app/squad')
+  })
+})
+
+describe('regression guards', () => {
+  it('lets a user with no profile handle edit the handle input in IncomingInvitesCard without fighting them', () => {
+    state.profile = { ...state.profile, handle: null }
+    state.invitations = [
+      {
+        id: 'inv-2',
+        direction: 'incoming',
+        squadName: 'Study Owls',
+        inviterHandle: 'thandi_m',
+        inviteeHandle: 'newbie',
+        memberCount: 2,
+        isFull: false,
+        createdAt: new Date().toISOString(),
+      },
+    ]
+    const element = render(<SquadPage />)
+    const handleInput = input(element, 'Choose your handle before accepting')
+    type(handleInput, 'custom_one')
+    expect(handleInput.value).toBe('custom_one')
+    type(handleInput, '')
+    expect(handleInput.value).toBe('')
+  })
+
+  it('renders CoFocusBar with clickable focusing teammates and invite trigger', () => {
+    state.squad = squad()
+    state.board = board
+    const element = render(<CoFocusBar />)
+    expect(element.textContent).toContain('Focus Crew')
+    expect(element.textContent).toContain('@thandi_m')
+    expect(element.textContent).toContain('@lebo_k')
+    expect(element.querySelector('a[href="/u/thandi_m"]')).not.toBeNull()
+    const inviteBtn = [...element.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Invite @sipho22'),
+    )!
+    React.act(() => inviteBtn.click())
+    expect(state.nudge).toHaveBeenCalledWith(
+      { targetHandle: 'sipho22', kind: 'focus_invite' },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    )
   })
 })

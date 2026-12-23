@@ -42,6 +42,7 @@ import { buildProfileLink } from '@/lib/squad-invites'
 import { HANDLE_PATTERN, SQUAD_MESSAGES } from '@/lib/squads'
 import { cn } from '@/lib/utils'
 import { profileService } from '@/services/profile-service'
+import { squadService } from '@/services/squad-service'
 import type { NotificationPrefs } from '@/types/models'
 
 function supportedTimezones(): string[] {
@@ -362,13 +363,16 @@ function AppearanceTab() {
 }
 
 function NotificationsTab() {
-  const { profile, updateProfile } = useAuth()
+  const { user, profile, updateProfile } = useAuth()
   const prefs = profile?.notification_prefs
 
   async function togglePref(key: keyof NotificationPrefs, value: boolean) {
     if (!prefs) return
     try {
       await updateProfile({ notification_prefs: { ...prefs, [key]: value } })
+      if (key === 'share_focus_status' && !value && user) {
+        void squadService.setFocusStatus(user.id, null).catch(() => {})
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to update preference')
     }

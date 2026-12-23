@@ -17,6 +17,7 @@ describe('the tour registry', () => {
       '/app/habits',
       '/app/squad',
       '/app/achievements',
+      '/app/profile',
       '/app/settings',
     ]
     for (const path of navPaths) {

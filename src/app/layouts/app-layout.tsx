@@ -1,4 +1,4 @@
-import { Flame, LogOut, Menu, Settings as SettingsIcon } from 'lucide-react'
+import { Flame, LogOut, Menu, Settings as SettingsIcon, UserRound } from 'lucide-react'
 import * as React from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { MOBILE_NAV_ITEMS, NAV_SECTIONS, type NavItem } from '@/app/navigation'
@@ -17,7 +17,9 @@ import { TourButton } from '@/features/tour/tour-button'
 import { TourProvider } from '@/features/tour/tour-provider'
 import { WhatsNewDialog } from '@/features/updates/whats-new-dialog'
 import { ConnectionBanner } from '@/components/connection-banner'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { getAvatarIconComponent } from '@/features/profile/avatar-icons'
+import { parseAvatarPreset } from '@/lib/profile-social'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -107,19 +109,29 @@ function SidebarPlayerCard({ onNavigate }: { onNavigate?: () => void }) {
   const streak = effectiveStreak(profile)
   const name = profile.full_name ?? user?.email ?? 'Student'
   const streakText = streak > 0 ? `, ${streak}-day streak` : ''
+  const parsedAvatar = parseAvatarPreset(profile.avatar_preset)
+  const AvatarIcon = parsedAvatar ? getAvatarIconComponent(parsedAvatar.iconId) : null
 
   return (
     <div className="border-sidebar-border border-t p-3">
       <Link
-        to="/app/achievements"
+        to="/app/profile"
         onClick={onNavigate}
-        aria-label={`${name}: level ${progress.level}, ${profile.xp.toLocaleString()} XP${streakText}. View achievements`}
+        aria-label={`${name}: level ${progress.level}, ${profile.xp.toLocaleString()} XP${streakText}. View profile`}
         className="bg-card shadow-e1 hover:shadow-e2 focus-visible:ring-ring/60 block rounded-xl border p-3 transition-shadow focus-visible:ring-2 focus-visible:outline-none"
       >
         <div className="flex items-center gap-2.5">
           <Avatar className="size-9">
-            {profile.avatar_url ? <AvatarImage src={profile.avatar_url} alt="" /> : null}
-            <AvatarFallback className="text-xs">{getInitials(name)}</AvatarFallback>
+            <AvatarFallback
+              className={cn(parsedAvatar && AvatarIcon ? 'text-white select-none' : 'text-xs')}
+              style={parsedAvatar && AvatarIcon ? { background: parsedAvatar.bgStyle } : undefined}
+            >
+              {parsedAvatar && AvatarIcon ? (
+                <AvatarIcon aria-hidden className="size-4.5" strokeWidth={2} />
+              ) : (
+                getInitials(name)
+              )}
+            </AvatarFallback>
           </Avatar>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{name}</p>
@@ -150,6 +162,8 @@ function UserMenu() {
   const { profile, user, signOut } = useAuth()
   const navigate = useNavigate()
   const name = profile?.full_name ?? user?.email ?? 'Student'
+  const parsedAvatar = parseAvatarPreset(profile?.avatar_preset)
+  const AvatarIcon = parsedAvatar ? getAvatarIconComponent(parsedAvatar.iconId) : null
 
   return (
     <DropdownMenu>
@@ -160,8 +174,16 @@ function UserMenu() {
           className="focus-visible:ring-ring/60 rounded-full outline-none focus-visible:ring-2"
         >
           <Avatar>
-            {profile?.avatar_url ? <AvatarImage src={profile.avatar_url} alt="" /> : null}
-            <AvatarFallback>{getInitials(name)}</AvatarFallback>
+            <AvatarFallback
+              className={cn(parsedAvatar && AvatarIcon && 'text-white select-none')}
+              style={parsedAvatar && AvatarIcon ? { background: parsedAvatar.bgStyle } : undefined}
+            >
+              {parsedAvatar && AvatarIcon ? (
+                <AvatarIcon aria-hidden className="size-4.5" strokeWidth={2} />
+              ) : (
+                getInitials(name)
+              )}
+            </AvatarFallback>
           </Avatar>
         </button>
       </DropdownMenuTrigger>
@@ -171,6 +193,9 @@ function UserMenu() {
           <span className="text-muted-foreground truncate text-xs font-normal">{user?.email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => navigate('/app/profile')}>
+          <UserRound /> Profile
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => navigate('/app/settings')}>
           <SettingsIcon /> Settings
         </DropdownMenuItem>
