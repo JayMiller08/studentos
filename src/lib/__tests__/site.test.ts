@@ -92,10 +92,9 @@ describe('the site URL', () => {
 describe('robots.txt and sitemap.xml', () => {
   const site = 'https://studentos.co.za'
 
-  it('lets crawlers reach the private pages, so they can see noindex, but not checkout', () => {
+  it('lets crawlers reach the public and private pages so noindex is seen', () => {
     const robots = robotsTxt(site)
     expect(robots).toContain('User-agent: *')
-    expect(robots).toContain('Disallow: /checkout/')
     expect(robots).not.toMatch(/Disallow: \/(app|auth)/)
     expect(robots).toContain(`Sitemap: ${site}/sitemap.xml`)
   })

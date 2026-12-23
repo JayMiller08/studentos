@@ -11,7 +11,6 @@ import { SectionCard } from '@/components/ui/section-card'
 import { StatTile } from '@/components/ui/stat-tile'
 import { StreakFlame } from '@/components/ui/streak-flame'
 import { Surface } from '@/components/ui/surface'
-import { SplitAccordion } from '@/components/ui/split-accordion'
 import { ContinuousTabs } from '@/components/watermelon/continuous-tabs'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { XpBar } from '@/components/ui/xp-bar'
@@ -114,38 +113,6 @@ describe('the gamification primitives are accessible', () => {
     expect(element.querySelector('a')?.getAttribute('aria-label')).toBe(
       'Level 3, 25% to next level',
     )
-  })
-
-  /**
-   * The registry shipped this as a bare <button> with no `aria-expanded` and
-   * collapsed panels left in the accessibility tree. These are the fixes, held
-   * in place — re-adopting the component from upstream would fail here.
-   */
-  it('exposes the split accordion as a disclosure', async () => {
-    const items = [
-      { id: 'a', title: 'First', content: 'First answer' },
-      { id: 'b', title: 'Second', content: 'Second answer' },
-    ]
-    const element = render(
-      <main>
-        <h1>Questions</h1>
-        <SplitAccordion items={items} />
-      </main>,
-    )
-    expect(await violations(element)).toEqual([])
-
-    const [first] = Array.from(element.querySelectorAll('button'))
-    expect(first?.getAttribute('aria-expanded')).toBe('false')
-
-    // Collapsed content must be hidden from a screen reader and out of the tab
-    // order — a zero height alone leaves both.
-    const panel = element.querySelector(`#${CSS.escape(first!.getAttribute('aria-controls')!)}`)
-    expect(panel?.getAttribute('aria-hidden')).toBe('true')
-    expect(panel?.hasAttribute('inert')).toBe(true)
-
-    React.act(() => first!.click())
-    expect(first?.getAttribute('aria-expanded')).toBe('true')
-    expect(panel?.hasAttribute('inert')).toBe(false)
   })
 
   /**

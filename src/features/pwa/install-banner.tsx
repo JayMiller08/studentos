@@ -23,9 +23,13 @@ function isMobile(): boolean {
   )
 }
 function isSnoozed(): boolean {
-  const raw = localStorage.getItem(SNOOZE_KEY)
-  const until = raw ? Number(raw) : 0
-  return Number.isFinite(until) && Date.now() < until
+  try {
+    const raw = localStorage.getItem(SNOOZE_KEY)
+    const until = raw ? Number(raw) : 0
+    return Number.isFinite(until) && Date.now() < until
+  } catch {
+    return false
+  }
 }
 
 type BannerState = 'hidden' | 'prompt' | 'ios' | 'generic'
@@ -60,7 +64,11 @@ export function InstallBanner() {
   }, [ready, canInstall, installed])
 
   function dismiss() {
-    localStorage.setItem(SNOOZE_KEY, String(Date.now() + SNOOZE_MS))
+    try {
+      localStorage.setItem(SNOOZE_KEY, String(Date.now() + SNOOZE_MS))
+    } catch {
+      // Blocked storage must not prevent dismissing the banner.
+    }
     setState('hidden')
   }
 

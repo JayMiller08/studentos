@@ -1,17 +1,13 @@
 import * as React from 'react'
 
-const STATE_KEY = 'studentos.focus.deepwork'
+function stateKey(userId?: string): string {
+  return userId ? `studentos.focus.${userId}.deepwork` : 'studentos.focus.deepwork'
+}
 
-/**
- * A timer still running after this long is a forgotten timer, not a study
- * session. Logging it would put a fake twelve-hour block into the day's total,
- * the streak and every chart downstream, so a stale session is dropped on
- * restore rather than counted.
- */
-const STALE_AFTER_MS = 12 * 60 * 60 * 1000
+/** A timer still running after 12 hours is treated as abandoned, not logged. */
+export const DEEP_WORK_STALE_AFTER_MS = 12 * 60 * 60 * 1000
 
 interface PersistedDeepWork {
-  /** Epoch ms the session began; null when idle. */
   startedAt: number | null
   distractions: number
 }
@@ -22,15 +18,16 @@ export interface FinishedDeepWork {
   startedAtIso: string
   minutes: number
   distractions: number
+  staleDropped?: boolean
 }
 
-function loadState(): { state: PersistedDeepWork; staleDropped: boolean } {
+function loadState(userId?: string): { state: PersistedDeepWork; staleDropped: boolean } {
   try {
-    const raw = localStorage.getItem(STATE_KEY)
+    const raw = localStorage.getItem(stateKey(userId))
     if (!raw) return { state: IDLE, staleDropped: false }
     const parsed = { ...IDLE, ...(JSON.parse(raw) as Partial<PersistedDeepWork>) }
     if (typeof parsed.startedAt !== 'number') return { state: IDLE, staleDropped: false }
-    if (Date.now() - parsed.startedAt > STALE_AFTER_MS) {
+    if (Date.now() - parsed.startedAt > DEEP_WORK_STALE_AFTER_MS) {
       return { state: IDLE, staleDropped: true }
     }
     return { state: parsed, staleDropped: false }
@@ -39,28 +36,25 @@ function loadState(): { state: PersistedDeepWork; staleDropped: boolean } {
   }
 }
 
-/**
- * Open-ended deep work timer.
- *
- * Deliberately wall-clock based and persisted, for the same reason the pomodoro
- * engine is: the elapsed time is derived from the moment the session started,
- * not from a tick count that only exists while this component is mounted. That
- * is what lets a session survive switching to the pomodoro tab, navigating to
- * another page, a reload, or the tab being put to sleep — none of which should
- * cost a student the hour of work they just did.
- */
-export function useDeepWork() {
-  const [initial] = React.useState(loadState)
+export function useDeepWork(userId?: string) {
+  const [initial] = React.useState(() => loadState(userId))
   const [state, setState] = React.useState<PersistedDeepWork>(initial.state)
   const [now, setNow] = React.useState(() => Date.now())
+  const prevUserIdRef = React.useRef(userId)
+
+  React.useEffect(() => {
+    if (prevUserIdRef.current === userId) return
+    prevUserIdRef.current = userId
+    setState(loadState(userId).state)
+  }, [userId])
 
   React.useEffect(() => {
     try {
-      localStorage.setItem(STATE_KEY, JSON.stringify(state))
+      localStorage.setItem(stateKey(userId), JSON.stringify(state))
     } catch {
-      // A full or blocked quota must not take the running timer down with it.
+      // Blocked or full storage must not crash the running timer.
     }
-  }, [state])
+  }, [state, userId])
 
   React.useEffect(() => {
     if (state.startedAt === null) return
@@ -71,21 +65,42 @@ export function useDeepWork() {
   const elapsedMs = state.startedAt === null ? 0 : Math.max(0, now - state.startedAt)
 
   const start = React.useCallback(() => {
-    setNow(Date.now())
-    setState({ startedAt: Date.now(), distractions: 0 })
+    const t = Date.now()
+    setNow(t)
+    setState({ startedAt: t, distractions: 0 })
   }, [])
 
-  /** End the session and hand back what should be logged, or null if idle. */
-  const stop = React.useCallback((): FinishedDeepWork | null => {
+  /** Peek the finished session without clearing state yet (lets caller await persistence). */
+  const snapshot = React.useCallback((): FinishedDeepWork | null => {
     if (state.startedAt === null) return null
-    const finished: FinishedDeepWork = {
+    const elapsed = Math.max(0, Date.now() - state.startedAt)
+    if (elapsed > DEEP_WORK_STALE_AFTER_MS) {
+      return {
+        startedAtIso: new Date(state.startedAt).toISOString(),
+        minutes: 0,
+        distractions: state.distractions,
+        staleDropped: true,
+      }
+    }
+    return {
       startedAtIso: new Date(state.startedAt).toISOString(),
-      minutes: Math.round((Date.now() - state.startedAt) / 60_000),
+      // Floor so sessions under 60 seconds strictly yield 0 and are never logged.
+      minutes: Math.floor(elapsed / 60_000),
       distractions: state.distractions,
     }
+  }, [state])
+
+  const clear = React.useCallback(() => {
+    setState(IDLE)
+  }, [])
+
+  /** End the session and clear state immediately (returns null if idle). */
+  const stop = React.useCallback((): FinishedDeepWork | null => {
+    const finished = snapshot()
+    if (!finished) return null
     setState(IDLE)
     return finished
-  }, [state])
+  }, [snapshot])
 
   const addDistraction = React.useCallback(() => {
     setState((prev) => ({ ...prev, distractions: prev.distractions + 1 }))
@@ -93,12 +108,14 @@ export function useDeepWork() {
 
   return {
     isRunning: state.startedAt !== null,
+    startedAtIso: state.startedAt !== null ? new Date(state.startedAt).toISOString() : null,
     elapsedMs,
     distractions: state.distractions,
-    /** True when a session was found abandoned on mount and discarded. */
     staleSessionDropped: initial.staleDropped,
     start,
     stop,
+    snapshot,
+    clear,
     addDistraction,
   }
 }

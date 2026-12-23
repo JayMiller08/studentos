@@ -14,11 +14,14 @@ export function VerifyEmailPage() {
   const [cooldown, setCooldown] = React.useState(0)
   const [resending, setResending] = React.useState(false)
 
+  const isCoolingDown = cooldown > 0
   React.useEffect(() => {
-    if (cooldown <= 0) return
-    const timer = setInterval(() => setCooldown((value) => value - 1), 1000)
+    if (!isCoolingDown) return
+    const timer = setInterval(() => {
+      setCooldown((value) => (value <= 1 ? 0 : value - 1))
+    }, 1000)
     return () => clearInterval(timer)
-  }, [cooldown])
+  }, [isCoolingDown])
 
   async function resend() {
     if (!email) return

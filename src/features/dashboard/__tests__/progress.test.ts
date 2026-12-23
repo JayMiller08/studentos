@@ -1,53 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { badgeProgress, quizStanding } from '@/features/dashboard/progress'
-import type { BadgeDef, QuizAttempt } from '@/types/models'
-
-function attempt(daysAgo: number, score: number, total = 4): QuizAttempt {
-  const at = new Date(Date.UTC(2026, 8, 28 - daysAgo, 12)).toISOString()
-  return {
-    id: `a${daysAgo}`,
-    user_id: 'u',
-    quiz_id: 'q',
-    score,
-    total,
-    duration_seconds: 60,
-    xp_awarded: 0,
-    submitted_at: at,
-    created_at: at,
-    updated_at: at,
-  }
-}
-
-describe('quizStanding', () => {
-  it('has nothing to say before the first attempt', () => {
-    expect(quizStanding([])).toEqual({ average: null, best: null, attempts: 0, trend: null })
-  })
-
-  it('averages the latest attempts, newest first whatever order they arrive in', () => {
-    // 75% then 100%, given oldest-first.
-    expect(quizStanding([attempt(3, 3), attempt(1, 4)])).toMatchObject({ average: 88, best: 100, attempts: 2 })
-  })
-
-  it('only averages the most recent five', () => {
-    const old = [10, 11, 12].map((d) => attempt(d, 0)) // three 0% attempts long ago
-    const recent = [1, 2, 3, 4, 5].map((d) => attempt(d, 4)) // five 100% attempts
-    expect(quizStanding([...old, ...recent]).average).toBe(100)
-  })
-
-  it('reports no trend from a single window', () => {
-    expect(quizStanding([1, 2, 3].map((d) => attempt(d, 2))).trend).toBeNull()
-  })
-
-  it('reports the move between the latest window and the one before', () => {
-    const before = [6, 7, 8, 9, 10].map((d) => attempt(d, 2)) // 50%
-    const latest = [1, 2, 3, 4, 5].map((d) => attempt(d, 3)) // 75%
-    expect(quizStanding([...before, ...latest]).trend).toBe(25)
-  })
-
-  it('does not divide by zero on an empty quiz', () => {
-    expect(quizStanding([attempt(1, 0, 0)]).average).toBe(0)
-  })
-})
+import { badgeProgress } from '@/features/dashboard/progress'
+import type { BadgeDef } from '@/types/models'
 
 describe('badgeProgress', () => {
   const catalog: BadgeDef[] = [
@@ -79,7 +32,7 @@ describe('badgeProgress', () => {
     const result = badgeProgress(
       [
         { badge_id: 'one', unlocked_at: '2026-09-01T00:00:00Z' },
-        { badge_id: 'budget-boss', unlocked_at: '2026-09-02T00:00:00Z' },
+        { badge_id: 'first-assignment', unlocked_at: '2026-09-02T00:00:00Z' },
       ],
       catalog,
     )

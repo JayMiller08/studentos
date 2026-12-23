@@ -34,8 +34,12 @@ function readDemoUser(): AuthUser | null {
 }
 
 function writeDemoUser(user: AuthUser | null): void {
-  if (user) localStorage.setItem(DEMO_USER_KEY, JSON.stringify(user))
-  else localStorage.removeItem(DEMO_USER_KEY)
+  try {
+    if (user) localStorage.setItem(DEMO_USER_KEY, JSON.stringify(user))
+    else localStorage.removeItem(DEMO_USER_KEY)
+  } catch {
+    // Storage blocked — still notify listeners.
+  }
   window.dispatchEvent(new Event(DEMO_EVENT))
 }
 

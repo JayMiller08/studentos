@@ -2,12 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useAuth } from '@/app/providers/auth-provider'
 import { queryKeys } from '@/lib/query-keys'
+import { SQUAD_NUDGE_META, type SquadNudgeKind } from '@/lib/squads'
+import { profileService } from '@/services/profile-service'
 import { squadService } from '@/services/squad-service'
 
-/** How often an open squad table rechecks. There is no realtime for squads. */
+/** Fallback poll interval when viewing Squad directly alongside Realtime Broadcast. */
 export const SQUAD_REFRESH_MS = 60_000
 
-/** The student's squad, or null when they are not in one. */
 export function useMySquad() {
   const { user } = useAuth()
   const userId = user?.id
@@ -18,29 +19,37 @@ export function useMySquad() {
   })
 }
 
-/**
- * This week's table. Refetched on focus (the app default) and every minute
- * while open, and whenever the student earns XP (see useAwardXp): squads have
- * no live updates, and a table a minute old is current enough to race on.
- */
-export function useSquadBoard(inSquad: boolean) {
+export function useSquadBoard(inSquad: boolean, options?: { poll?: boolean }) {
   const { user } = useAuth()
   const userId = user?.id
+  const poll = options?.poll ?? true
   return useQuery({
     queryKey: queryKeys.squadBoard(userId ?? ''),
     queryFn: () => squadService.board(userId!),
     enabled: Boolean(userId) && inSquad,
-    refetchInterval: SQUAD_REFRESH_MS,
+    refetchInterval: poll ? SQUAD_REFRESH_MS : false,
   })
 }
 
-/** Every squad change refreshes the squad and its table together. */
-function useSquadMutation<Args, Result>(run: (userId: string, args: Args) => Promise<Result>, done?: (result: Result) => void) {
+export function useSquadActivity(inSquad: boolean) {
+  const { user } = useAuth()
+  const userId = user?.id
+  return useQuery({
+    queryKey: queryKeys.squadActivity(userId ?? ''),
+    queryFn: () => squadService.activityFeed(userId!),
+    enabled: Boolean(userId) && inSquad,
+  })
+}
+
+function useSquadMutation<Args, Result>(
+  run: (userId: string, args: Args) => Promise<Result>,
+  done?: (result: Result, args: Args) => void,
+) {
   const { user } = useAuth()
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (args: Args) => run(user!.id, args),
-    onSuccess: (result) => done?.(result),
+    onSuccess: (result, args) => done?.(result, args),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.squad(user!.id) }),
   })
 }
@@ -48,7 +57,7 @@ function useSquadMutation<Args, Result>(run: (userId: string, args: Args) => Pro
 export function useCreateSquad() {
   return useSquadMutation(
     (userId, { name, handle }: { name: string; handle: string }) => squadService.create(userId, name, handle),
-    () => toast.success('Squad started. Send the code to two friends and it starts counting.'),
+    () => toast.success('Squad started. Share the code with friends to start racing.'),
   )
 }
 
@@ -79,4 +88,86 @@ export function useNewSquadCode() {
     (userId, _: void) => squadService.newCode(userId),
     () => toast.success('New code made. The old one no longer works.'),
   )
+}
+
+export function useSendSquadNudge() {
+  return useSquadMutation(
+    (userId, { targetHandle, kind }: { targetHandle: string; kind: SquadNudgeKind }) =>
+      squadService.sendNudge(userId, targetHandle, kind),
+    (_result, { targetHandle, kind }) => {
+      const meta = SQUAD_NUDGE_META[kind]
+      toast.success(`${meta.emoji} Sent to @${targetHandle}`)
+    },
+  )
+}
+
+export function useSquadInvitations() {
+  const { user } = useAuth()
+  const userId = user?.id
+  return useQuery({
+    queryKey: queryKeys.squadInvitations(userId ?? ''),
+    queryFn: () => squadService.invitations(userId!),
+    enabled: Boolean(userId),
+  })
+}
+
+export function usePublicProfile(handle: string | undefined | null) {
+  const { user } = useAuth()
+  const clean = handle?.trim() ?? ''
+  return useQuery({
+    queryKey: queryKeys.publicProfile(clean),
+    queryFn: () => squadService.publicProfile(clean, user?.id ?? null),
+    enabled: clean.length >= 3,
+  })
+}
+
+export function useSquadInvitePreview(code: string | undefined | null, by?: string | null) {
+  const clean = code?.trim() ?? ''
+  return useQuery({
+    queryKey: queryKeys.squadInvitePreview(clean, by),
+    queryFn: () => squadService.previewInvite(clean, by),
+    enabled: clean.length >= 8,
+  })
+}
+
+export function useSendSquadInvite() {
+  return useSquadMutation(
+    (userId, targetHandle: string) => squadService.sendInvite(userId, targetHandle),
+    (_result, targetHandle) => toast.success(`Invite sent to @${targetHandle.replace(/^@/, '').trim()}.`),
+  )
+}
+
+export function useRespondSquadInvite() {
+  return useSquadMutation(
+    (userId, args: { inviteId: string; action: 'accept' | 'decline'; handle?: string }) =>
+      squadService.respondInvite(userId, args.inviteId, args.action, args.handle),
+    (joined, { action }) => {
+      if (action === 'accept' && joined) {
+        toast.success(`You're in ${joined.name}.`)
+      } else {
+        toast('Invitation declined.')
+      }
+    },
+  )
+}
+
+export function useCancelSquadInvite() {
+  return useSquadMutation(
+    (userId, inviteId: string) => squadService.cancelInvite(userId, inviteId),
+    () => toast('Invitation cancelled.'),
+  )
+}
+
+export function useSetProfileHandle() {
+  const { user, retryProfile } = useAuth()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (handle: string) => profileService.setHandle(user!.id, handle),
+    onSuccess: async (saved) => {
+      await retryProfile()
+      await queryClient.invalidateQueries({ queryKey: queryKeys.squad(user!.id) })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.publicProfile(saved) })
+      toast.success(`Your handle is now @${saved}.`)
+    },
+  })
 }

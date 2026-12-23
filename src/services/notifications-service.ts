@@ -1,21 +1,16 @@
-import { addDays, differenceInCalendarDays, isBefore, parseISO } from 'date-fns'
+import { parseISO } from 'date-fns'
+import { effectiveStreak } from '@/lib/streak'
+import { supabase } from '@/lib/supabase'
 import { toDateKey, todayKey } from '@/lib/utils'
 import { byUser, table } from '@/services/db'
-import { calendarService } from '@/services/calendar-service'
-import { isActiveAssignment, isOverdue } from '@/services/assignments-service'
-import type {
-  AppNotification,
-  Assignment,
-  CalendarEvent,
-  NotificationKind,
-  NotificationPrefs,
-} from '@/types/models'
+import type { AppNotification, Habit, HabitLog, NotificationKind, NotificationPrefs, Profile } from '@/types/models'
 
 const notifications = () => table<AppNotification>('notifications')
 
 export interface ReminderContext {
-  assignments: Assignment[]
-  events: CalendarEvent[]
+  profile: Profile
+  habits: Habit[]
+  habitLogs: HabitLog[]
   prefs: NotificationPrefs
 }
 
@@ -27,50 +22,48 @@ interface ReminderCandidate {
 }
 
 /**
- * Client-side reminder synthesis. Runs on app load and dedupes per calendar
- * day, so users get at most one nudge per item per day. In production the
- * same rules also run server-side (supabase/functions/send-reminders) on a
- * cron so reminders arrive even when the app is closed.
+ * Client-side reminder synthesis for Habits & Streaks (idempotent per day).
+ * Server-side cron (`supabase/functions/send-reminders`) mirrors these rules
+ * so reminders arrive even when the app is closed.
  */
 function buildCandidates(context: ReminderContext, now: Date): ReminderCandidate[] {
   const candidates: ReminderCandidate[] = []
+  const today = todayKey()
+  const hour = now.getHours()
 
-  if (context.prefs.assignments) {
-    for (const assignment of context.assignments) {
-      if (!isActiveAssignment(assignment)) continue
-      const due = parseISO(assignment.due_at)
-      const days = differenceInCalendarDays(due, now)
-      if (isOverdue(assignment, now)) {
-        candidates.push({
-          kind: 'assignment_due',
-          title: `Overdue: ${assignment.title}`,
-          body: 'This assignment is past its deadline — rescue it today.',
-          action_url: `/app/assignments#${assignment.id}`,
-        })
-      } else if (days >= 0 && days <= 2) {
-        candidates.push({
-          kind: 'assignment_due',
-          title: days === 0 ? `Due today: ${assignment.title}` : `Due soon: ${assignment.title}`,
-          body: days === 0 ? 'Deadline is today.' : `Deadline in ${days} day${days === 1 ? '' : 's'}.`,
-          action_url: `/app/assignments#${assignment.id}`,
-        })
-      }
+  // Remind once per day after 17:00 if the user has an active streak not yet protected today.
+  if (context.prefs.streaks !== false) {
+    const activeStreak = effectiveStreak(context.profile, now)
+    if (activeStreak > 0 && context.profile.last_active_date !== today && hour >= 17) {
+      candidates.push({
+        kind: 'streak',
+        title: `Keep your ${activeStreak}-day streak alive`,
+        body: 'Complete one habit or a focus session before midnight.',
+        action_url: '/app/focus',
+      })
     }
   }
 
-  if (context.prefs.exams) {
-    const horizon = addDays(now, 7)
-    const exams = calendarService
-      .expandForRange(context.events, now, horizon)
-      .filter((occurrence) => occurrence.event_type === 'exam')
-    for (const exam of exams) {
-      if (isBefore(exam.starts_at, now)) continue
-      const days = differenceInCalendarDays(exam.starts_at, now)
+  // Daily habit reminder if daily habits remain incomplete today.
+  if (context.prefs.habits !== false) {
+    const logCounts = new Map<string, number>()
+    for (const log of context.habitLogs) {
+      if (log.log_date === today) {
+        logCounts.set(log.habit_id, (logCounts.get(log.habit_id) ?? 0) + log.count)
+      }
+    }
+    const incompleteDaily = context.habits.filter(
+      (habit) => !habit.archived && habit.cadence === 'daily' && (logCounts.get(habit.id) ?? 0) < habit.target_count,
+    )
+    if (incompleteDaily.length > 0) {
       candidates.push({
-        kind: 'exam',
-        title: days === 0 ? `Exam today: ${exam.title}` : `Exam in ${days} day${days === 1 ? '' : 's'}: ${exam.title}`,
-        body: exam.location ? `Location: ${exam.location}` : 'Check your notes and plan revision blocks.',
-        action_url: `/app/calendar#${exam.sourceId}`,
+        kind: 'habit',
+        title:
+          incompleteDaily.length === 1
+            ? `Habit check-in: ${incompleteDaily[0]!.name}`
+            : `${incompleteDaily.length} daily habits left today`,
+        body: 'Check them off to earn XP and keep your streak moving.',
+        action_url: '/app/habits',
       })
     }
   }
@@ -91,18 +84,32 @@ export const notificationsService = {
     await notifications().update(id, { read_at: new Date().toISOString() })
   },
 
+  /** Single filtered update in Supabase (no N+1 loop); local loop in demo mode. */
   async markAllRead(userId: string): Promise<void> {
+    const now = new Date().toISOString()
+    if (supabase) {
+      const { error } = await supabase
+        .from('notifications')
+        .update({ read_at: now })
+        .eq('user_id', userId)
+        .is('read_at', null)
+      if (error) throw error
+      return
+    }
     const unread = await notifications().list({
       filters: byUser(userId, [{ column: 'read_at', op: 'is', value: null }]),
     })
-    await Promise.all(unread.map((n) => notifications().update(n.id, { read_at: new Date().toISOString() })))
+    await Promise.all(unread.map((n) => notifications().update(n.id, { read_at: now })))
   },
 
   async remove(id: string): Promise<void> {
     await notifications().remove(id)
   },
 
-  async push(userId: string, input: Omit<ReminderCandidate, 'body'> & { body?: string | null }): Promise<AppNotification> {
+  async push(
+    userId: string,
+    input: Omit<ReminderCandidate, 'body'> & { body?: string | null },
+  ): Promise<AppNotification> {
     return notifications().insert({
       user_id: userId,
       kind: input.kind,
@@ -115,20 +122,20 @@ export const notificationsService = {
     })
   },
 
-  /** Generate today's due reminders (idempotent per day). Returns new rows. */
+  /** Generate today's habit/streak reminders (idempotent per day). Returns new rows. */
   async generateReminders(userId: string, context: ReminderContext): Promise<AppNotification[]> {
     const now = new Date()
     const existing = await notificationsService.list(userId)
-    // Compare in *local* time — created_at is a UTC ISO string.
+    const today = todayKey()
     const existingKeys = new Set(
       existing
-        .filter((n) => toDateKey(parseISO(n.created_at)) === todayKey())
-        .map((n) => `${n.kind}:${n.action_url ?? ''}:${n.title}`),
+        .filter((n) => toDateKey(parseISO(n.created_at)) === today)
+        .map((n) => `${n.kind}:${n.action_url ?? ''}`),
     )
 
     const fresh: AppNotification[] = []
     for (const candidate of buildCandidates(context, now)) {
-      const key = `${candidate.kind}:${candidate.action_url}:${candidate.title}`
+      const key = `${candidate.kind}:${candidate.action_url}`
       if (existingKeys.has(key)) continue
       existingKeys.add(key)
       fresh.push(
@@ -140,12 +147,11 @@ export const notificationsService = {
           action_url: candidate.action_url,
           read_at: null,
           scheduled_for: null,
-          sent_at: new Date().toISOString(),
+          sent_at: now.toISOString(),
         }),
       )
     }
 
-    // Surface via the OS when the user opted in and granted permission.
     if (
       fresh.length > 0 &&
       context.prefs.push_enabled &&
@@ -156,8 +162,7 @@ export const notificationsService = {
         try {
           new Notification('StudentOS', { body: notification.title, tag: notification.id })
         } catch {
-          // Some platforms (Android Chrome) require SW-based notifications; the
-          // in-app center still shows everything.
+          // Android Chrome may require SW-based notifications; in-app bell remains authoritative.
         }
       }
     }

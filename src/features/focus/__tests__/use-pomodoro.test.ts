@@ -29,6 +29,7 @@ function focusRunning(endsAt: number, overrides: Partial<PersistedTimerState> = 
     status: 'running',
     endsAt,
     remainingMs: null,
+    plannedMs: 25 * MINUTE,
     startedAtIso: new Date(endsAt - 25 * MINUTE).toISOString(),
     completedFocusCount: 0,
     distractions: 0,
@@ -176,5 +177,39 @@ describe('usePomodoro', () => {
     expect(pomodoro.timer.status).toBe('running')
     expect(pomodoro.timer.remainingMs).toBe(3 * MINUTE)
     pomodoro.unmount()
+  })
+
+  it('logs a partial focus block exactly once on skip under StrictMode', () => {
+    const onPhaseComplete = vi.fn()
+    const pomodoro = mountPomodoro(onPhaseComplete)
+
+    React.act(() => pomodoro.timer.start())
+    elapse(10 * MINUTE)
+    React.act(() => pomodoro.timer.skip())
+
+    expect(onPhaseComplete).toHaveBeenCalledTimes(1)
+    expect(onPhaseComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: 'focus', completed: false, actualMinutes: 10 }),
+    )
+    expect(pomodoro.timer.phase).toBe('short_break')
+    expect(pomodoro.timer.status).toBe('idle')
+    pomodoro.unmount()
+  })
+
+  it('scopes persisted state by userId so switching accounts never leaks timers', () => {
+    const onPhaseComplete = vi.fn()
+    let latest: ReturnType<typeof usePomodoro> | null = null
+    function Probe({ userId }: { userId: string }) {
+      latest = usePomodoro({ userId, onPhaseComplete })
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    React.act(() => root.render(React.createElement(Probe, { userId: 'user-a' })))
+    React.act(() => latest!.start())
+    expect(latest!.status).toBe('running')
+
+    React.act(() => root.render(React.createElement(Probe, { userId: 'user-b' })))
+    expect(latest!.status).toBe('idle')
+    React.act(() => root.unmount())
   })
 })

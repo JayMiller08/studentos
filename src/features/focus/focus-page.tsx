@@ -2,6 +2,7 @@ import { format, parseISO } from 'date-fns'
 import { Brain, Flame, History, Pause, Play, RotateCcw, SkipForward, Timer, Volume2, VolumeX, Zap } from 'lucide-react'
 import * as React from 'react'
 import { toast } from 'sonner'
+import { useAuth } from '@/app/providers/auth-provider'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,6 +21,9 @@ import { useLogSession, useStudySessions } from '@/features/focus/hooks'
 import { type AmbientKind, useAmbientSound } from '@/features/focus/use-ambient-sound'
 import { useDeepWork } from '@/features/focus/use-deep-work'
 import { type PomodoroPhase, usePomodoro } from '@/features/focus/use-pomodoro'
+import { CoFocusBar } from '@/features/squad/co-focus-bar'
+import { useMySquad } from '@/features/squad/hooks'
+import { usePublishFocusPresence } from '@/features/squad/use-squad-presence'
 import { computeFocusStats } from '@/services/focus-service'
 import { cn, formatMinutes } from '@/lib/utils'
 
@@ -47,8 +51,6 @@ function CircularTimer({
       value={fraction}
       thickness={10}
       className="mx-auto size-64"
-      // The arc glows in its own colour: the timer is the one thing on this
-      // page the eye should keep coming back to.
       arcClassName={
         phase === 'focus'
           ? 'stroke-primary drop-shadow-[0_0_10px_var(--glow-primary)]'
@@ -66,7 +68,6 @@ function CircularTimer({
   )
 }
 
-/** Elapsed milliseconds as `h:mm:ss`, dropping the hour until there is one. */
 function formatElapsed(elapsedMs: number): string {
   const hours = Math.floor(elapsedMs / 3_600_000)
   const minutes = Math.floor((elapsedMs % 3_600_000) / 60_000)
@@ -76,15 +77,33 @@ function formatElapsed(elapsedMs: number): string {
 
 function DeepWorkTimer({
   deepWork,
+  pomodoroRunning,
+  saving,
+  onStart,
   onStop,
 }: {
   deepWork: ReturnType<typeof useDeepWork>
+  pomodoroRunning: boolean
+  saving: boolean
+  onStart: () => void
   onStop: () => void
 }) {
   return (
     <div className="flex flex-col items-center gap-6 py-4">
+      {pomodoroRunning ? (
+        <div
+          role="status"
+          className="border-warning/40 bg-warning/8 flex w-full flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+        >
+          <Timer aria-hidden className="text-warning size-4 shrink-0" />
+          <p className="flex-1">
+            A Pomodoro timer is currently running — pause or reset it before starting Deep work.
+          </p>
+        </div>
+      ) : null}
+
       <div className="text-center">
-        <p className="text-5xl font-semibold tabular-nums tracking-tight">
+        <p className="text-5xl font-semibold tracking-tight tabular-nums">
           {formatElapsed(deepWork.elapsedMs)}
         </p>
         <p className="text-muted-foreground mt-1 text-sm">
@@ -93,13 +112,13 @@ function DeepWorkTimer({
       </div>
       <div className="flex items-center gap-2">
         {!deepWork.isRunning ? (
-          <Button size="lg" onClick={deepWork.start}>
+          <Button size="lg" onClick={onStart} disabled={pomodoroRunning}>
             <Play /> Start deep work
           </Button>
         ) : (
           <>
-            <Button size="lg" variant="destructive" onClick={onStop}>
-              Stop &amp; log
+            <Button size="lg" variant="destructive" onClick={onStop} disabled={saving}>
+              {saving ? 'Saving…' : 'Stop & log'}
             </Button>
             <Button
               variant="outline"
@@ -122,65 +141,83 @@ function DeepWorkTimer({
 
 type FocusMode = 'pomodoro' | 'deep'
 
-const MODE_KEY = 'studentos.focus.mode'
+function modeKey(userId?: string): string {
+  return userId ? `studentos.focus.${userId}.mode` : 'studentos.focus.mode'
+}
 
-/** Reopen the page on the timer the student left it on, not always pomodoro. */
-function loadMode(): FocusMode {
+function loadMode(userId?: string): FocusMode {
   try {
-    return localStorage.getItem(MODE_KEY) === 'deep' ? 'deep' : 'pomodoro'
+    return localStorage.getItem(modeKey(userId)) === 'deep' ? 'deep' : 'pomodoro'
   } catch {
     return 'pomodoro'
   }
 }
 
 export function FocusPage() {
+  const { user } = useAuth()
+  const userId = user?.id
   const { data: sessions = [] } = useStudySessions()
   const logSession = useLogSession()
   const ambient = useAmbientSound()
-  const deepWork = useDeepWork()
-  const [mode, setMode] = React.useState<FocusMode>(loadMode)
+  const deepWork = useDeepWork(userId)
+  const squad = useMySquad()
+  const [mode, setMode] = React.useState<FocusMode>(() => loadMode(userId))
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [savingDeepWork, setSavingDeepWork] = React.useState(false)
 
   React.useEffect(() => {
     try {
-      localStorage.setItem(MODE_KEY, mode)
+      localStorage.setItem(modeKey(userId), mode)
     } catch {
-      // Remembering the tab is a convenience, never a reason to fail.
+      // Storage blocked — mode stays in memory.
     }
-  }, [mode])
+  }, [mode, userId])
 
   React.useEffect(() => {
     if (deepWork.staleSessionDropped) {
-      // Stable id: one notice per abandoned session, however many times the
-      // effect runs (StrictMode double-invokes it in development).
       toast.info('A deep work timer had been running over 12 hours, so it was not logged.', {
         id: 'deep-work-stale',
       })
     }
   }, [deepWork.staleSessionDropped])
 
-  function stopDeepWork() {
-    const finished = deepWork.stop()
+  async function stopDeepWork() {
+    const finished = deepWork.snapshot()
     if (!finished) return
+    if (finished.staleDropped) {
+      deepWork.clear()
+      toast.info('That deep work timer ran over 12 hours, so it was discarded.')
+      return
+    }
     if (finished.minutes < 1) {
+      deepWork.clear()
       toast.info('Sessions under a minute are not logged')
       return
     }
-    logSession.mutate(
-      {
+
+    setSavingDeepWork(true)
+    try {
+      await logSession.mutateAsync({
         startedAt: finished.startedAtIso,
         minutes: finished.minutes,
         source: 'deep_work',
         distractions: finished.distractions,
-      },
-      { onSuccess: () => toast.success(`Deep work logged: ${formatMinutes(finished.minutes)}`) },
-    )
+      })
+      // Clear timer state only after persistence succeeds so outages never drop work.
+      deepWork.clear()
+      toast.success(`Deep work logged: ${formatMinutes(finished.minutes)}`)
+    } catch {
+      toast.error('Could not save your session — your timer is still safe. Try again when online.')
+    } finally {
+      setSavingDeepWork(false)
+    }
   }
 
   const pomodoro = usePomodoro({
-    onPhaseComplete: (result) => {
-      logSession.mutate(
-        {
+    userId,
+    onPhaseComplete: async (result) => {
+      try {
+        await logSession.mutateAsync({
           startedAt: result.startedAtIso,
           minutes: result.actualMinutes,
           source: 'pomodoro',
@@ -190,26 +227,53 @@ export function FocusPage() {
             plannedMinutes: result.plannedMinutes,
             completed: result.completed,
           },
-        },
-        {
-          onSuccess: () =>
-            toast.success(
-              result.completed
-                ? `Pomodoro complete — ${formatMinutes(result.actualMinutes)} focused 🎉 Time for a break.`
-                : `Partial focus logged: ${formatMinutes(result.actualMinutes)}`,
-            ),
-        },
-      )
+        })
+        toast.success(
+          result.completed
+            ? `Pomodoro complete — ${formatMinutes(result.actualMinutes)} focused 🎉 Time for a break.`
+            : `Partial focus logged: ${formatMinutes(result.actualMinutes)}`,
+        )
+      } catch {
+        toast.error('Could not save that focus session right now.')
+      }
     },
   })
 
-  /** Two timers logging at once would count the same hour twice. */
+  // Live co-focus presence published to the user's squad while focusing.
+  const activePresence = React.useMemo(() => {
+    if (pomodoro.status === 'running' && pomodoro.phase === 'focus' && pomodoro.startedAtIso) {
+      return {
+        mode: 'pomodoro' as const,
+        startedAt: pomodoro.startedAtIso,
+        endsAt: pomodoro.endsAt ? new Date(pomodoro.endsAt).toISOString() : null,
+      }
+    }
+    if (deepWork.isRunning && deepWork.startedAtIso) {
+      return {
+        mode: 'deep_work' as const,
+        startedAt: deepWork.startedAtIso,
+        endsAt: null,
+      }
+    }
+    return null
+  }, [pomodoro.status, pomodoro.phase, pomodoro.startedAtIso, pomodoro.endsAt, deepWork.isRunning, deepWork.startedAtIso])
+
+  const { broadcastUpdate } = usePublishFocusPresence(squad.data?.id, activePresence)
+
   function startPomodoro() {
     if (deepWork.isRunning) {
       toast.error('Stop your deep work session first — only one timer can run at a time.')
       return
     }
     pomodoro.start()
+  }
+
+  function startDeepWork() {
+    if (pomodoro.status === 'running') {
+      toast.error('Pause or reset your Pomodoro timer first — only one timer can run at a time.')
+      return
+    }
+    deepWork.start()
   }
 
   const stats = React.useMemo(() => computeFocusStats(sessions), [sessions])
@@ -225,8 +289,10 @@ export function FocusPage() {
     <div className="space-y-6">
       <PageHeader
         title="Focus Center"
-        description="Pomodoro sessions, deep work and your study history"
+        description="Pomodoro sessions, deep work, and live co-focus with your squad"
       />
+
+      <CoFocusBar onInviteSent={broadcastUpdate} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_20rem]">
         <Card data-tour="focus-timer">
@@ -251,9 +317,6 @@ export function FocusPage() {
           <CardContent>
             {mode === 'pomodoro' ? (
               <div className="flex flex-col items-center gap-6">
-                {/* A deep work session now survives leaving this tab, so it has
-                    to stay visible from here — otherwise it runs invisibly and
-                    a pomodoro started on top of it double-counts the same time. */}
                 {deepWork.isRunning ? (
                   <div
                     role="status"
@@ -266,7 +329,7 @@ export function FocusPage() {
                         {formatElapsed(deepWork.elapsedMs)}
                       </span>
                     </p>
-                    <Button size="sm" variant="destructive" onClick={stopDeepWork}>
+                    <Button size="sm" variant="destructive" disabled={savingDeepWork} onClick={() => void stopDeepWork()}>
                       Stop &amp; log
                     </Button>
                   </div>
@@ -342,7 +405,13 @@ export function FocusPage() {
                 </p>
               </div>
             ) : (
-              <DeepWorkTimer deepWork={deepWork} onStop={stopDeepWork} />
+              <DeepWorkTimer
+                deepWork={deepWork}
+                pomodoroRunning={pomodoro.status === 'running'}
+                saving={savingDeepWork}
+                onStart={startDeepWork}
+                onStop={() => void stopDeepWork()}
+              />
             )}
           </CardContent>
         </Card>

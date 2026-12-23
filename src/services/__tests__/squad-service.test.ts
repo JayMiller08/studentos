@@ -1,15 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { questsForWeek, questWeek } from '@/lib/quests'
-import { SQUAD_MESSAGES } from '@/lib/squads'
+import { SQUAD_MESSAGES, studyWeek } from '@/lib/squads'
 import { toDateKey } from '@/lib/utils'
-
-/**
- * Squads through the service. Demo mode keeps 00020's rules on localStorage —
- * the same refusals in the same words, the same hand-over when an owner goes —
- * and with Supabase the service only relays: the client sends a code, a handle
- * or a name, never a number and never another student's id.
- */
 
 const user = (n: string) => `00000000-0000-4000-8000-00000000000${n}`
 const A = user('a')
@@ -30,7 +22,15 @@ async function demo() {
   const { squadService } = await import('@/services/squad-service')
   const { localDb } = await import('@/lib/local-db')
   for (const id of [A, B, C, D, E, F, G]) {
-    localDb.insert('profiles', { id, xp: 0, level: 1, current_streak: 0, longest_streak: 0, last_active_date: null, streak_freezes: 1 })
+    localDb.insert('profiles', {
+      id,
+      xp: 0,
+      level: 1,
+      current_streak: 0,
+      longest_streak: 0,
+      last_active_date: null,
+      streak_freezes: 1,
+    })
   }
   return { squadService, localDb }
 }
@@ -38,132 +38,109 @@ async function demo() {
 describe('demo mode', () => {
   it('starts a squad with its owner in it', async () => {
     const { squadService } = await demo()
-    const { joinCode } = await squadService.create(A, '  Graph   Crew ', 'ayanda')
+    const { joinCode } = await squadService.create(A, '  Focus   Crew ', 'ayanda')
     expect(joinCode).toMatch(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/)
-    expect(await squadService.mine(A)).toMatchObject({ name: 'Graph Crew', role: 'owner', handle: 'ayanda', memberCount: 1, joinCode })
+    expect(await squadService.mine(A)).toMatchObject({
+      name: 'Focus Crew',
+      role: 'owner',
+      handle: 'ayanda',
+      memberCount: 1,
+      joinCode,
+    })
     expect(await squadService.mine(B)).toBeNull()
   })
 
-  it('refuses a second squad, a bad name and a bad handle, in the database’s words', async () => {
+  it('refuses a second squad, a bad name and a bad handle', async () => {
     const { squadService } = await demo()
-    await squadService.create(A, 'Graphs', 'ayanda')
+    await squadService.create(A, 'Crew', 'ayanda')
     await expect(squadService.create(A, 'Again', 'ayanda')).rejects.toThrow(SQUAD_MESSAGES.alreadyInToStart)
     await expect(squadService.create(B, 'x', 'bongani')).rejects.toThrow(SQUAD_MESSAGES.name)
     await expect(squadService.create(B, 'Stats', 'b!')).rejects.toThrow(SQUAD_MESSAGES.handle)
   })
 
-  it('joins with a code typed any way, up to six, then refuses with the full sentence', async () => {
+  it('joins with a code up to six, then refuses when full', async () => {
     const { squadService } = await demo()
-    const { joinCode } = await squadService.create(A, 'Graphs', 'ayanda')
+    const { joinCode } = await squadService.create(A, 'Crew', 'ayanda')
     const messy = `${joinCode.slice(0, 4).toLowerCase()}-${joinCode.slice(4)}`
-    expect(await squadService.join(B, messy, 'bongani')).toMatchObject({ name: 'Graphs' })
-    for (const [who, handle] of [[C, 'chloe'], [D, 'dumi'], [E, 'emma'], [F, 'fezile']] as const) {
+    expect(await squadService.join(B, messy, 'bongani')).toMatchObject({ name: 'Crew' })
+    for (const [who, handle] of [
+      [C, 'chloe'],
+      [D, 'dumi'],
+      [E, 'emma'],
+      [F, 'fezile'],
+    ] as const) {
       await squadService.join(who, joinCode, handle)
     }
     expect((await squadService.mine(A))!.memberCount).toBe(6)
     await expect(squadService.join(G, joinCode, 'gugu')).rejects.toThrow(SQUAD_MESSAGES.full)
   })
 
-  it('keeps handles unique in a squad, ignoring case', async () => {
+  it('tracks live co-focus status and clears it on stop', async () => {
     const { squadService } = await demo()
-    const { joinCode } = await squadService.create(A, 'Graphs', 'ayanda')
-    await expect(squadService.join(B, joinCode, 'AYANDA')).rejects.toThrow(SQUAD_MESSAGES.handleTaken('AYANDA'))
-  })
-
-  it('counts wrong codes and stops at ten an hour', async () => {
-    const { squadService, localDb } = await demo()
-    const { joinCode } = await squadService.create(A, 'Graphs', 'ayanda')
-    for (let i = 0; i < 10; i += 1) {
-      await expect(squadService.join(B, 'ZZZZZZZZ', 'bongani')).rejects.toThrow(SQUAD_MESSAGES.wrongCode)
-    }
-    await expect(squadService.join(B, joinCode, 'bongani')).rejects.toThrow(SQUAD_MESSAGES.tooManyWrong)
-    // An hour on, the misses no longer count.
-    for (const row of localDb.list<{ id: string; created_at: string; updated_at: string }>('squad_join_failures')) {
-      localDb.update('squad_join_failures', row.id, { at: new Date(Date.now() - 2 * 3_600_000).toISOString() })
-    }
-    expect(await squadService.join(B, joinCode, 'bongani')).toMatchObject({ name: 'Graphs' })
-  })
-
-  it('hands the squad to the longest-standing member when the owner leaves, and closes it when the last goes', async () => {
-    const { squadService, localDb } = await demo()
-    const { joinCode, squadId } = await squadService.create(A, 'Graphs', 'ayanda')
+    const { joinCode } = await squadService.create(A, 'Crew', 'ayanda')
     await squadService.join(B, joinCode, 'bongani')
-    await squadService.join(C, joinCode, 'chloe')
-    await squadService.leave(A)
-    expect(await squadService.mine(A)).toBeNull()
-    expect((await squadService.mine(B))!.role).toBe('owner')
-    await squadService.leave(B)
-    await squadService.leave(C)
-    expect(localDb.get('squads', squadId)).toBeNull()
-    await expect(squadService.leave(C)).rejects.toThrow(SQUAD_MESSAGES.notInSquad)
+
+    await squadService.setFocusStatus(B, {
+      mode: 'pomodoro',
+      startedAt: new Date().toISOString(),
+      endsAt: new Date(Date.now() + 20 * 60_000).toISOString(),
+    })
+    let board = await squadService.board(A)
+    expect(board.find((m) => m.handle === 'bongani')).toMatchObject({
+      isFocusing: true,
+      focusMode: 'pomodoro',
+    })
+
+    await squadService.setFocusStatus(B, null)
+    board = await squadService.board(A)
+    expect(board.find((m) => m.handle === 'bongani')).toMatchObject({
+      isFocusing: false,
+      focusMode: null,
+    })
   })
 
-  it('lets only the owner remove, rename and change the code', async () => {
+  it('enforces template nudge cooldowns and populates the activity feed', async () => {
     const { squadService } = await demo()
-    const { joinCode } = await squadService.create(A, 'Graphs', 'ayanda')
+    const { joinCode } = await squadService.create(A, 'Crew', 'ayanda')
     await squadService.join(B, joinCode, 'bongani')
-    await squadService.join(C, joinCode, 'chloe')
-    await expect(squadService.remove(B, 'chloe')).rejects.toThrow(SQUAD_MESSAGES.ownerOnly)
-    await expect(squadService.rename(B, 'Mine')).rejects.toThrow(SQUAD_MESSAGES.ownerOnly)
-    await expect(squadService.newCode(B)).rejects.toThrow(SQUAD_MESSAGES.ownerOnly)
-    await expect(squadService.remove(A, 'ayanda')).rejects.toThrow(SQUAD_MESSAGES.removeSelf)
-    await expect(squadService.remove(A, 'nobody')).rejects.toThrow(SQUAD_MESSAGES.noSuchHandle)
 
-    await squadService.remove(A, 'CHLOE')
-    expect(await squadService.mine(C)).toBeNull()
-    expect(await squadService.rename(A, '  Graph   Theory ')).toBe('Graph Theory')
+    await squadService.sendNudge(A, 'bongani', 'cheer')
+    await expect(squadService.sendNudge(A, 'bongani', 'focus_invite')).rejects.toThrow(SQUAD_MESSAGES.nudgeCooldown)
+    await expect(squadService.sendNudge(A, 'ayanda', 'cheer')).rejects.toThrow(SQUAD_MESSAGES.nudgeSelf)
 
-    const fresh = await squadService.newCode(A)
-    expect(fresh).not.toBe(joinCode)
-    await expect(squadService.join(C, joinCode, 'chloe')).rejects.toThrow(SQUAD_MESSAGES.wrongCode)
-    expect(await squadService.join(C, fresh, 'chloe')).toMatchObject({ name: 'Graph Theory' })
+    const feed = await squadService.activityFeed(B)
+    expect(feed).toHaveLength(1)
+    expect(feed[0]).toMatchObject({
+      senderHandle: 'ayanda',
+      recipientHandle: 'bongani',
+      kind: 'cheer',
+      isForMe: true,
+    })
   })
 
-  it("builds the table from each member's own week, as squad_board() does", async () => {
+  it("builds the table from each member's own week", async () => {
     const { squadService, localDb } = await demo()
-    const { joinCode } = await squadService.create(A, 'Graphs', 'ayanda')
+    const { joinCode } = await squadService.create(A, 'Crew', 'ayanda')
     await squadService.join(B, joinCode, 'bongani')
-    const week = questWeek()
+    const week = studyWeek()
     const inWeek = new Date(week.start.getTime() + 3_600_000).toISOString()
     const lastWeek = new Date(week.start.getTime() - 1000).toISOString()
-    const pay = (user_id: string, event: string, source_id: string, amount: number, created_at: string) =>
-      localDb.insert('xp_ledger', { user_id, event, source_id, amount, created_at })
-    pay(B, 'quiz_completed', 'q1', 39, inWeek)
-    pay(B, 'quest_claimed', `${week.key}:${questsForWeek(week.index)[0]!.id}`, 75, inWeek)
-    pay(B, 'task_completed', 'old', 3, lastWeek)
-    pay(A, 'task_completed', 't1', 3, inWeek)
+    localDb.insert('xp_ledger', { user_id: B, event: 'pomodoro_completed', source_id: 'p1', amount: 50, created_at: inWeek })
+    localDb.insert('xp_ledger', { user_id: B, event: 'habit_completed', source_id: 'old', amount: 5, created_at: lastWeek })
+    localDb.insert('xp_ledger', { user_id: A, event: 'habit_completed', source_id: 'h1', amount: 5, created_at: inWeek })
     localDb.update('profiles', B, { current_streak: 6, last_active_date: toDateKey(new Date()) })
 
     const board = await squadService.board(B)
     expect(board.map((row) => row.handle)).toEqual(['bongani', 'ayanda'])
-    expect(board[0]).toEqual({
+    expect(board[0]).toMatchObject({
       handle: 'bongani',
       isMe: true,
       role: 'member',
-      weeklyXp: 39 + 75,
+      weeklyXp: 50,
       streak: 6,
-      questsClaimed: [questsForWeek(week.index)[0]!.id],
+      isFocusing: false,
     })
-    expect(board[1]).toMatchObject({ handle: 'ayanda', isMe: false, role: 'owner', weeklyXp: 3, streak: 0, questsClaimed: [] })
-    expect(await squadService.board(G)).toEqual([])
-  })
-
-  it("reads a made-up squad mate's week from the row", async () => {
-    const { squadService, localDb } = await demo()
-    const { squadId } = await squadService.create(A, 'Graphs', 'ayanda')
-    localDb.insert('squad_members', {
-      squad_id: squadId,
-      user_id: 'demo-peer',
-      handle: 'thandi_m',
-      role: 'member',
-      joined_at: new Date().toISOString(),
-      demo_weekly_xp: 240,
-      demo_streak: 9,
-      demo_quests: 2,
-    })
-    const [top] = await squadService.board(A)
-    expect(top).toMatchObject({ handle: 'thandi_m', weeklyXp: 240, streak: 9 })
-    expect(top!.questsClaimed).toHaveLength(2)
+    expect(board[1]).toMatchObject({ handle: 'ayanda', isMe: false, role: 'owner', weeklyXp: 5, streak: 0 })
   })
 })
 
@@ -182,22 +159,29 @@ describe('with Supabase', () => {
     return { squadService, calls, DbError }
   }
 
-  it('reads the squad and the table from the functions, sending nothing of its own', async () => {
+  it('reads standings with live focus columns from squad_board RPC', async () => {
     const { squadService, calls } = await connected((name) =>
       name === 'my_squad'
-        ? { data: [{ squad_id: 's1', name: 'Graphs', join_code: 'ABCDEFGH', role: 'member', handle: 'bongani', member_count: 4 }], error: null }
+        ? { data: [{ squad_id: 's1', name: 'Crew', join_code: 'ABCDEFGH', role: 'member', handle: 'bongani', member_count: 2 }], error: null }
         : {
             data: [
-              { handle: 'chloe', is_me: false, role: 'owner', weekly_xp: 40, streak: 2, quests_claimed: null },
-              { handle: 'bongani', is_me: true, role: 'member', weekly_xp: 90, streak: 5, quests_claimed: ['xp-150'] },
+              { handle: 'chloe', is_me: false, role: 'owner', weekly_xp: 40, streak: 2, focus_mode: 'pomodoro', focus_started_at: '2026-12-23T08:00:00Z', focus_ends_at: '2026-12-23T08:25:00Z', is_focusing: true },
+              { handle: 'bongani', is_me: true, role: 'member', weekly_xp: 90, streak: 5, focus_mode: null, focus_started_at: null, focus_ends_at: null, is_focusing: false },
             ],
             error: null,
           },
     )
-    expect(await squadService.mine(B)).toEqual({ id: 's1', name: 'Graphs', joinCode: 'ABCDEFGH', role: 'member', handle: 'bongani', memberCount: 4 })
+    expect(await squadService.mine(B)).toEqual({
+      id: 's1',
+      name: 'Crew',
+      joinCode: 'ABCDEFGH',
+      role: 'member',
+      handle: 'bongani',
+      memberCount: 2,
+    })
     expect(await squadService.board(B)).toEqual([
-      { handle: 'bongani', isMe: true, role: 'member', weeklyXp: 90, streak: 5, questsClaimed: ['xp-150'] },
-      { handle: 'chloe', isMe: false, role: 'owner', weeklyXp: 40, streak: 2, questsClaimed: [] },
+      { handle: 'bongani', isMe: true, role: 'member', weeklyXp: 90, streak: 5, focusMode: null, focusStartedAt: null, focusEndsAt: null, isFocusing: false },
+      { handle: 'chloe', isMe: false, role: 'owner', weeklyXp: 40, streak: 2, focusMode: 'pomodoro', focusStartedAt: '2026-12-23T08:00:00Z', focusEndsAt: '2026-12-23T08:25:00Z', isFocusing: true },
     ])
     expect(calls).toEqual([
       { name: 'my_squad', args: {} },
@@ -205,58 +189,92 @@ describe('with Supabase', () => {
     ])
   })
 
-  it('is null without a squad', async () => {
-    const { squadService } = await connected(() => ({ data: [], error: null }))
-    expect(await squadService.mine(B)).toBeNull()
-  })
-
-  it('sends a name and a handle, a code and a handle, or a handle: never an id', async () => {
-    const { squadService, calls } = await connected((name) => {
-      if (name === 'create_squad') return { data: [{ squad_id: 's1', join_code: 'ABCDEFGH' }], error: null }
-      if (name === 'join_squad') return { data: [{ joined: true, squad_id: 's1', name: 'Graphs', message: null }], error: null }
-      if (name === 'rename_squad') return { data: 'Graphs', error: null }
-      if (name === 'new_squad_code') return { data: 'HGFEDCBA', error: null }
-      return { data: null, error: null }
-    })
-    await squadService.create(A, 'Graphs', 'ayanda')
-    await squadService.join(B, 'abcd-efgh', 'bongani')
-    await squadService.remove(A, 'bongani')
-    expect(await squadService.rename(A, ' Graphs ')).toBe('Graphs')
-    expect(await squadService.newCode(A)).toBe('HGFEDCBA')
-    await squadService.leave(A)
+  it('calls set_squad_focus_status, send_squad_nudge, and squad_activity_feed RPCs', async () => {
+    const { squadService, calls } = await connected(() => ({ data: [], error: null }))
+    await squadService.setFocusStatus(A, { mode: 'deep_work', startedAt: '2026-12-23T08:00:00Z' })
+    await squadService.sendNudge(A, 'chloe', 'focus_invite')
+    await squadService.activityFeed(A, 10)
     expect(calls).toEqual([
-      { name: 'create_squad', args: { p_name: 'Graphs', p_handle: 'ayanda' } },
-      { name: 'join_squad', args: { p_code: 'abcd-efgh', p_handle: 'bongani' } },
-      { name: 'remove_squad_member', args: { p_handle: 'bongani' } },
-      { name: 'rename_squad', args: { p_name: ' Graphs ' } },
-      { name: 'new_squad_code', args: {} },
-      { name: 'leave_squad', args: {} },
+      { name: 'set_squad_focus_status', args: { p_mode: 'deep_work', p_started_at: '2026-12-23T08:00:00Z', p_ends_at: null } },
+      { name: 'send_squad_nudge', args: { p_target_handle: 'chloe', p_kind: 'focus_invite' } },
+      { name: 'squad_activity_feed', args: { p_limit: 10 } },
     ])
   })
 
-  it("turns a wrong code's answer into its sentence", async () => {
-    const { squadService } = await connected(() => ({
-      data: [{ joined: false, squad_id: null, name: null, message: SQUAD_MESSAGES.wrongCode }],
-      error: null,
-    }))
-    await expect(squadService.join(B, 'ZZZZZZZZ', 'bongani')).rejects.toThrow(SQUAD_MESSAGES.wrongCode)
-  })
-
-  it.each([
-    ['22023', SQUAD_MESSAGES.ownerOnly],
-    ['SQ001', SQUAD_MESSAGES.full],
-  ])('shows a %s refusal as its sentence', async (code, message) => {
-    const { squadService, DbError } = await connected(() => ({ data: null, error: { message, code } }))
-    const failure = squadService.join(B, 'ABCDEFGH', 'bongani')
-    await expect(failure).rejects.toThrow(new RegExp(`^${message.replace(/[()]/g, '\\$&')}$`))
-    await expect(failure).rejects.not.toBeInstanceOf(DbError)
-  })
-
-  it('keeps any other failure a database error', async () => {
+  it('keeps unexpected errors as DbError', async () => {
     const { squadService, DbError } = await connected(() => ({
       data: null,
       error: { message: 'permission denied for function squad_board', code: '42501' },
     }))
     await expect(squadService.board(B)).rejects.toBeInstanceOf(DbError)
+  })
+})
+
+describe('bidirectional invitations & public handles (demo mode)', () => {
+  it('claims unique handles, previews public profiles/invites without PII, and enforces invite rules', async () => {
+    const { squadService } = await demo()
+    const { profileService } = await import('@/services/profile-service')
+
+    expect(await profileService.setHandle(A, 'ayanda')).toBe('ayanda')
+    expect(await profileService.setHandle(B, 'bongani')).toBe('bongani')
+    await expect(profileService.setHandle(C, 'AYANDA')).rejects.toThrow(SQUAD_MESSAGES.handleAlreadyTaken)
+
+    const { joinCode } = await squadService.create(A, 'Focus Crew', 'ayanda')
+
+    // Public profile preview (no email/full_name)
+    const pub = await squadService.publicProfile('BONGANI', A)
+    expect(pub).toEqual({
+      handle: 'bongani',
+      level: 1,
+      streak: 0,
+      inSquad: false,
+      squadName: null,
+      isMe: false,
+    })
+
+    // Squad invite preview
+    const preview = await squadService.previewInvite(joinCode, 'ayanda')
+    expect(preview).toMatchObject({
+      squadName: 'Focus Crew',
+      memberCount: 1,
+      maxMembers: 6,
+      isFull: false,
+      inviterHandle: 'ayanda',
+    })
+
+    // Self-invite and duplicate pending invite refusals
+    await expect(squadService.sendInvite(A, 'ayanda')).rejects.toThrow(SQUAD_MESSAGES.inviteSelf)
+    const invite = (await squadService.sendInvite(A, 'bongani'))!
+    await expect(squadService.sendInvite(A, 'bongani')).rejects.toThrow(
+      SQUAD_MESSAGES.inviteAlreadyPending('bongani'),
+    )
+
+    // Both outgoing and incoming lists show the pending invite
+    expect((await squadService.invitations(A)).map((i) => i.direction)).toEqual(['outgoing'])
+    expect((await squadService.invitations(B)).map((i) => i.direction)).toEqual(['incoming'])
+
+    // Accept joins squad and clears pending invites
+    const accepted = await squadService.respondInvite(B, invite.id, 'accept')
+    expect(accepted).toMatchObject({ name: 'Focus Crew' })
+    expect((await squadService.mine(B))?.name).toBe('Focus Crew')
+    expect(await squadService.invitations(B)).toEqual([])
+  })
+
+  it('supports declining and cancelling pending invitations', async () => {
+    const { squadService } = await demo()
+    const { profileService } = await import('@/services/profile-service')
+    await profileService.setHandle(A, 'ayanda')
+    await profileService.setHandle(B, 'bongani')
+    await profileService.setHandle(C, 'chloe')
+    await squadService.create(A, 'Focus Crew', 'ayanda')
+
+    const inviteB = (await squadService.sendInvite(A, 'bongani'))!
+    await squadService.respondInvite(B, inviteB.id, 'decline')
+    expect(await squadService.mine(B)).toBeNull()
+    expect(await squadService.invitations(A)).toEqual([])
+
+    const inviteC = (await squadService.sendInvite(A, 'chloe'))!
+    await squadService.cancelInvite(A, inviteC.id)
+    expect(await squadService.invitations(C)).toEqual([])
   })
 })

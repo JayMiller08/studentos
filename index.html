@@ -1,36 +1,12 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <script>
-      // Consent Mode, before any Google script: denied until the visitor
-      // says otherwise. The banner (src/components/cookie-consent.tsx) saves
-      // the answer under "cookie-consent"; a returning visitor who accepted
-      // is granted here, so the banner never has to ask twice.
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('consent', 'default', {
-        'ad_storage': 'denied',
-        'ad_user_data': 'denied',
-        'ad_personalization': 'denied',
-        'analytics_storage': 'denied'
-      });
-      try {
-        if (localStorage.getItem('cookie-consent') === 'accepted') {
-          gtag('consent', 'update', {
-            'ad_storage': 'granted',
-            'ad_user_data': 'granted',
-            'ad_personalization': 'granted',
-            'analytics_storage': 'granted'
-          });
-        }
-      } catch (e) {}
-    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>StudentOS — Your Academic Command Center</title>
+    <title>StudentOS — Focus, Habits, Streaks &amp; Squads</title>
     <meta
       name="description"
-      content="StudentOS is the operating system for university students. Smart planning, assignment prioritization, focus tools, habits and quizzes that earn real XP — so you always know what to do next."
+      content="StudentOS is a free focus and accountability app. Run Pomodoro or deep work timers, track daily habits, build streaks that stick, and stay consistent with a small study squad."
     />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#2563eb" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1220" />
@@ -44,10 +20,10 @@
     <!-- Open Graph / SEO -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="StudentOS" />
-    <meta property="og:title" content="StudentOS — Your Academic Command Center" />
+    <meta property="og:title" content="StudentOS — Focus, Habits, Streaks &amp; Squads" />
     <meta
       property="og:description"
-      content="Never wonder what to work on next. StudentOS turns your assignments, classes and goals into a clear daily plan."
+      content="Free focus timers, habit tracking, streaks, and small accountability squads — built to help you show up every day."
     />
     <meta property="og:url" content="%SITE_URL%" />
     <meta property="og:image" content="%SITE_URL%/icons/icon-512.png" />
@@ -60,12 +36,15 @@
         "@type": "WebApplication",
         "name": "StudentOS",
         "url": "%SITE_URL%",
-        "description": "StudentOS is the operating system for university students.",
-        "applicationCategory": "EducationalApplication"
+        "description": "Free focus timers, habit tracking, streaks, and small accountability squads.",
+        "applicationCategory": "ProductivityApplication",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "ZAR"
+        }
       }
     </script>
-    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6972154407460067"
-     crossorigin="anonymous"></script>
   </head>
   <body>
     <div id="root"></div>
