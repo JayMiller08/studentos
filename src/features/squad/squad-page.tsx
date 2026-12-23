@@ -243,7 +243,7 @@ function ScanInviteConfirmDialog({
           <DialogDescription>Review their handle-only profile before sending a squad invite.</DialogDescription>
         </DialogHeader>
 
-        {preview.isLoading ? (
+        {!handle ? null : preview.isLoading ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="text-muted-foreground size-6 animate-spin" />
           </div>

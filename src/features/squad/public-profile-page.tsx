@@ -1,7 +1,6 @@
 import { ArrowLeft, Loader2, Pencil } from 'lucide-react'
 import * as React from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { toast } from 'sonner'
+import { useNavigate, useLocation, useParams, Link } from 'react-router-dom'
 import { useAuth } from '@/app/providers/auth-provider'
 import { Aurora } from '@/components/aurora'
 import { Logo } from '@/components/logo'
@@ -57,9 +56,7 @@ export function PublicProfilePage() {
   }
 
   function react(kind: ProfileKudosKind) {
-    sendKudos.mutate(kind, {
-      onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not send kudos.'),
-    })
+    sendKudos.mutate(kind)
   }
 
   return (

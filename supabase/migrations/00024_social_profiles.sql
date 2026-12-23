@@ -153,15 +153,27 @@ begin
       when 'bolt' then '⚡'
       else '🎯'
     end;
-    insert into public.notifications (user_id, kind, title, body, action_url, sent_at)
-    values (
-      v_target.id,
-      'squad',
-      v_label || ' @' || v_sender_handle || ' sent you kudos',
-      'Open your profile to see your latest milestones and reactions.',
-      '/app/profile',
-      now()
-    );
+    begin
+      insert into public.notifications (user_id, kind, title, body, action_url, sent_at)
+      values (
+        v_target.id,
+        'squad',
+        v_label || ' @' || v_sender_handle || ' sent you kudos',
+        'Open your profile to see your latest milestones and reactions.',
+        '/app/profile',
+        now()
+      );
+    exception when check_violation then
+      insert into public.notifications (user_id, kind, title, body, action_url, sent_at)
+      values (
+        v_target.id,
+        'system',
+        v_label || ' @' || v_sender_handle || ' sent you kudos',
+        'Open your profile to see your latest milestones and reactions.',
+        '/app/profile',
+        now()
+      );
+    end;
   end if;
 
   return v_kudos_id;

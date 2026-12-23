@@ -37,8 +37,5 @@ export function useUpdateSocialProfile() {
       }
       toast.success('Profile updated')
     },
-    onError: (error) => {
-      toast.error(error instanceof Error ? error.message : 'Could not save profile changes.')
-    },
   })
 }
