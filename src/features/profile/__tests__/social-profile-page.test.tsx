@@ -320,7 +320,7 @@ describe('PublicProfilePage', () => {
       b.getAttribute('aria-label')?.startsWith('Send fire'),
     )!
     React.act(() => fireBtn.click())
-    expect(mockState.sendKudos).toHaveBeenCalledWith('fire', expect.objectContaining({ onError: expect.any(Function) }))
+    expect(mockState.sendKudos).toHaveBeenCalledWith('fire')
     expect(await seriousViolations(el)).toEqual([])
   }, 15_000)
 

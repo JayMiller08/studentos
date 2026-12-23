@@ -42,25 +42,20 @@ export function useSquadActivity(inSquad: boolean) {
   })
 }
 
+/**
+ * Shared mutation helper. Errors flow to the global `MutationCache.onError`
+ * handler in `query-client.ts`, which translates database errors via
+ * `friendlyDbErrorMessage()` into a single plain-language toast.
+ */
 function useSquadMutation<Args, Result>(
   run: (userId: string, args: Args) => Promise<Result>,
   done?: (result: Result, args: Args) => void,
-  options?: { toastError?: boolean | ((args: Args) => boolean) },
 ) {
   const { user } = useAuth()
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (args: Args) => run(user!.id, args),
     onSuccess: (result, args) => done?.(result, args),
-    onError: (error, args) => {
-      const shouldToast =
-        typeof options?.toastError === 'function'
-          ? options.toastError(args)
-          : Boolean(options?.toastError)
-      if (shouldToast) {
-        toast.error(error instanceof Error ? error.message : 'Something went wrong. Please try again.')
-      }
-    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.squad(user!.id) }),
   })
 }
@@ -95,7 +90,6 @@ export function useLeaveSquad() {
   return useSquadMutation(
     (userId, _: void) => squadService.leave(userId),
     () => toast('You left the squad.'),
-    { toastError: true },
   )
 }
 
@@ -103,7 +97,6 @@ export function useRemoveSquadMember() {
   return useSquadMutation(
     (userId, handle: string) => squadService.remove(userId, handle),
     () => toast('Removed from the squad.'),
-    { toastError: true },
   )
 }
 
@@ -115,7 +108,6 @@ export function useNewSquadCode() {
   return useSquadMutation(
     (userId, _: void) => squadService.newCode(userId),
     () => toast.success('New code made. The old one no longer works.'),
-    { toastError: true },
   )
 }
 
@@ -129,7 +121,6 @@ export function useSendSquadNudge() {
       toast.success(`${meta.emoji} Sent to @${targetHandle}`)
       void syncBadges(['social'])
     },
-    { toastError: true },
   )
 }
 
@@ -184,7 +175,6 @@ export function useRespondSquadInvite() {
         toast('Invitation declined.')
       }
     },
-    { toastError: (args) => args.action === 'decline' },
   )
 }
 
@@ -192,7 +182,6 @@ export function useCancelSquadInvite() {
   return useSquadMutation(
     (userId, inviteId: string) => squadService.cancelInvite(userId, inviteId),
     () => toast('Invitation cancelled.'),
-    { toastError: true },
   )
 }
 

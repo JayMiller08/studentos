@@ -29,11 +29,26 @@ describe('00026 squad hardening', () => {
     expect(fn).toContain('perform public.maybe_claim_profile_handle(v_user, v_handle);')
   })
 
+  it('updates notifications_kind_check to include squad and streak', () => {
+    expect(sql26).toContain('drop constraint if exists notifications_kind_check;')
+    expect(sql26).toContain("'streak', 'squad'")
+  })
+
+  it('hardens send_squad_nudge() notification insert with check_violation fallback', () => {
+    const start = sql26.indexOf('create or replace function public.send_squad_nudge(')
+    const fn = sql26.slice(start)
+    expect(fn).toContain('exception when check_violation then')
+    expect(fn).toContain("'system'")
+    expect(fn).toContain('revoke all on function public.send_squad_nudge(text, text) from anon;')
+    expect(fn).toContain('grant execute on function public.send_squad_nudge(text, text) to authenticated;')
+  })
+
   it('calls maybe_claim_profile_handle() in create_squad() and respond_squad_invite()', () => {
     const createStart = sql26.indexOf('create or replace function public.create_squad(')
     const joinStart = sql26.indexOf('create or replace function public.join_squad(')
     const respondStart = sql26.indexOf('create or replace function public.respond_squad_invite(')
+    const nudgeStart = sql26.indexOf('create or replace function public.send_squad_nudge(')
     expect(sql26.slice(createStart, joinStart)).toContain('perform public.maybe_claim_profile_handle(v_user, v_handle);')
-    expect(sql26.slice(respondStart)).toContain('perform public.maybe_claim_profile_handle(v_user, v_handle);')
+    expect(sql26.slice(respondStart, nudgeStart)).toContain('perform public.maybe_claim_profile_handle(v_user, v_handle);')
   })
 })

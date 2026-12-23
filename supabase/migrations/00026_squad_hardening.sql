@@ -12,6 +12,15 @@
 -- Idempotent.
 -- ============================================================================
 
+-- ── 0. Ensure notifications.kind allows 'squad' and 'streak' ────────────────
+
+alter table public.notifications
+  drop constraint if exists notifications_kind_check;
+
+alter table public.notifications
+  add constraint notifications_kind_check
+  check (kind in ('assignment_due', 'exam', 'habit', 'budget', 'study', 'streak', 'squad', 'achievement', 'system'));
+
 -- ── 1. Private helper: safely claim profiles.handle if currently null ───────
 
 create or replace function public.maybe_claim_profile_handle(p_user_id uuid, p_handle text)
@@ -308,3 +317,97 @@ $$;
 revoke all on function public.respond_squad_invite(uuid, text, text) from public;
 revoke all on function public.respond_squad_invite(uuid, text, text) from anon;
 grant execute on function public.respond_squad_invite(uuid, text, text) to authenticated;
+
+-- ── 4. Harden send_squad_nudge() notification insert fallback ───────────────
+
+create or replace function public.send_squad_nudge(p_target_handle text, p_kind text)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user     uuid := auth.uid();
+  v_sender   public.squad_members%rowtype;
+  v_target   public.squad_members%rowtype;
+  v_prefs    jsonb;
+  v_title    text;
+  v_body     text;
+begin
+  if v_user is null then
+    raise exception 'Sign in to nudge your squad.' using errcode = '42501';
+  end if;
+
+  if p_kind not in ('cheer', 'focus_invite', 'streak_nudge') then
+    raise exception 'Pick a valid nudge.' using errcode = '22023';
+  end if;
+
+  -- Serialize sender's rate limit checks.
+  perform 1 from public.profiles p where p.id = v_user for update;
+
+  select * into v_sender from public.squad_members m where m.user_id = v_user;
+  if not found then
+    raise exception 'You''re not in a squad.' using errcode = '22023';
+  end if;
+
+  select * into v_target
+    from public.squad_members m
+   where m.squad_id = v_sender.squad_id
+     and lower(m.handle) = lower(btrim(coalesce(p_target_handle, '')));
+  if not found then
+    raise exception 'Nobody in your squad goes by that handle.' using errcode = '22023';
+  end if;
+
+  if v_target.user_id = v_user then
+    raise exception 'You can''t nudge yourself.' using errcode = '22023';
+  end if;
+
+  if exists (
+    select 1 from public.squad_nudges n
+     where n.sender_user_id = v_user
+       and n.recipient_user_id = v_target.user_id
+       and n.created_at > now() - interval '4 hours'
+  ) then
+    raise exception 'You already nudged them recently. Try again in a few hours.' using errcode = '22023';
+  end if;
+
+  if (
+    select count(*) from public.squad_nudges n
+     where n.sender_user_id = v_user
+       and n.created_at > now() - interval '24 hours'
+  ) >= 6 then
+    raise exception 'You''ve sent all your nudges for today. Save the rest for tomorrow.' using errcode = '22023';
+  end if;
+
+  insert into public.squad_nudges (
+    squad_id, sender_user_id, sender_handle, recipient_user_id, recipient_handle, kind
+  ) values (
+    v_sender.squad_id, v_user, v_sender.handle, v_target.user_id, v_target.handle, p_kind
+  );
+
+  select p.notification_prefs into v_prefs from public.profiles p where p.id = v_target.user_id;
+  if coalesce((v_prefs ->> 'squads')::boolean, true) then
+    v_title := case p_kind
+      when 'cheer' then v_sender.handle || ' cheered you on'
+      when 'focus_invite' then v_sender.handle || ' invited you to focus'
+      else v_sender.handle || ' sent a streak nudge'
+    end;
+    v_body := case p_kind
+      when 'cheer' then 'Keep showing up — your squad sees the work.'
+      when 'focus_invite' then 'Jump into a Pomodoro or deep work session together.'
+      else 'Log a quick habit or focus block to keep today''s streak alive.'
+    end;
+    begin
+      insert into public.notifications (user_id, kind, title, body, action_url, sent_at)
+      values (v_target.user_id, 'squad', v_title, v_body, '/app/squad', now());
+    exception when check_violation then
+      insert into public.notifications (user_id, kind, title, body, action_url, sent_at)
+      values (v_target.user_id, 'system', v_title, v_body, '/app/squad', now());
+    end;
+  end if;
+end;
+$$;
+
+revoke all on function public.send_squad_nudge(text, text) from public;
+revoke all on function public.send_squad_nudge(text, text) from anon;
+grant execute on function public.send_squad_nudge(text, text) to authenticated;
