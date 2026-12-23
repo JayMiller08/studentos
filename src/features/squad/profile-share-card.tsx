@@ -1,5 +1,6 @@
-import { Check, Copy, Download, ImageDown, Loader2, QrCode, Share2 } from 'lucide-react'
+import { Check, Copy, Download, ImageDown, Loader2, QrCode, Share2, UserRound } from 'lucide-react'
 import * as React from 'react'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useAuth } from '@/app/providers/auth-provider'
 import { Button } from '@/components/ui/button'
@@ -135,6 +136,7 @@ export function ProfileShareCard({
         statLine,
         footerText: profileUrl.replace(/^https?:\/\//, ''),
         badgeText: 'StudentOS Profile',
+        bannerTheme: profile?.banner_theme,
       })
       const filename = `studentos-${handle}.png`
       if (mode === 'download') {
@@ -201,6 +203,11 @@ export function ProfileShareCard({
                 <QrCode /> Scan QR
               </Button>
             ) : null}
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/app/profile">
+                <UserRound /> View profile
+              </Link>
+            </Button>
           </div>
         </div>
       </div>

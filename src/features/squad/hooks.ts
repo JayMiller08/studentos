@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useAuth } from '@/app/providers/auth-provider'
+import { useSyncBadges } from '@/hooks/use-award-xp'
 import { queryKeys } from '@/lib/query-keys'
 import { SQUAD_NUDGE_META, type SquadNudgeKind } from '@/lib/squads'
 import { profileService } from '@/services/profile-service'
@@ -44,38 +45,65 @@ export function useSquadActivity(inSquad: boolean) {
 function useSquadMutation<Args, Result>(
   run: (userId: string, args: Args) => Promise<Result>,
   done?: (result: Result, args: Args) => void,
+  options?: { toastError?: boolean | ((args: Args) => boolean) },
 ) {
   const { user } = useAuth()
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (args: Args) => run(user!.id, args),
     onSuccess: (result, args) => done?.(result, args),
+    onError: (error, args) => {
+      const shouldToast =
+        typeof options?.toastError === 'function'
+          ? options.toastError(args)
+          : Boolean(options?.toastError)
+      if (shouldToast) {
+        toast.error(error instanceof Error ? error.message : 'Something went wrong. Please try again.')
+      }
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.squad(user!.id) }),
   })
 }
 
 export function useCreateSquad() {
+  const { refreshProfile } = useAuth()
+  const syncBadges = useSyncBadges()
   return useSquadMutation(
     (userId, { name, handle }: { name: string; handle: string }) => squadService.create(userId, name, handle),
-    () => toast.success('Squad started. Share the code with friends to start racing.'),
+    () => {
+      toast.success('Squad started. Share the code with friends to start racing.')
+      void refreshProfile()
+      void syncBadges(['social'])
+    },
   )
 }
 
 export function useJoinSquad() {
+  const { refreshProfile } = useAuth()
+  const syncBadges = useSyncBadges()
   return useSquadMutation(
     (userId, { code, handle }: { code: string; handle: string }) => squadService.join(userId, code, handle),
-    (joined) => toast.success(`You're in ${joined.name}.`),
+    (joined) => {
+      toast.success(`You're in ${joined.name}.`)
+      void refreshProfile()
+      void syncBadges(['social'])
+    },
   )
 }
 
 export function useLeaveSquad() {
-  return useSquadMutation((userId, _: void) => squadService.leave(userId), () => toast('You left the squad.'))
+  return useSquadMutation(
+    (userId, _: void) => squadService.leave(userId),
+    () => toast('You left the squad.'),
+    { toastError: true },
+  )
 }
 
 export function useRemoveSquadMember() {
   return useSquadMutation(
     (userId, handle: string) => squadService.remove(userId, handle),
     () => toast('Removed from the squad.'),
+    { toastError: true },
   )
 }
 
@@ -87,17 +115,21 @@ export function useNewSquadCode() {
   return useSquadMutation(
     (userId, _: void) => squadService.newCode(userId),
     () => toast.success('New code made. The old one no longer works.'),
+    { toastError: true },
   )
 }
 
 export function useSendSquadNudge() {
+  const syncBadges = useSyncBadges()
   return useSquadMutation(
     (userId, { targetHandle, kind }: { targetHandle: string; kind: SquadNudgeKind }) =>
       squadService.sendNudge(userId, targetHandle, kind),
     (_result, { targetHandle, kind }) => {
       const meta = SQUAD_NUDGE_META[kind]
       toast.success(`${meta.emoji} Sent to @${targetHandle}`)
+      void syncBadges(['social'])
     },
+    { toastError: true },
   )
 }
 
@@ -138,16 +170,21 @@ export function useSendSquadInvite() {
 }
 
 export function useRespondSquadInvite() {
+  const { refreshProfile } = useAuth()
+  const syncBadges = useSyncBadges()
   return useSquadMutation(
     (userId, args: { inviteId: string; action: 'accept' | 'decline'; handle?: string }) =>
       squadService.respondInvite(userId, args.inviteId, args.action, args.handle),
     (joined, { action }) => {
       if (action === 'accept' && joined) {
         toast.success(`You're in ${joined.name}.`)
+        void refreshProfile()
+        void syncBadges(['social'])
       } else {
         toast('Invitation declined.')
       }
     },
+    { toastError: (args) => args.action === 'decline' },
   )
 }
 
@@ -155,6 +192,7 @@ export function useCancelSquadInvite() {
   return useSquadMutation(
     (userId, inviteId: string) => squadService.cancelInvite(userId, inviteId),
     () => toast('Invitation cancelled.'),
+    { toastError: true },
   )
 }
 

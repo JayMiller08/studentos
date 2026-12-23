@@ -1,4 +1,5 @@
 import { Crown, Flame, Send, UserMinus } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -59,7 +60,12 @@ export function SquadStandings({
             <TableCell className="font-semibold tabular-nums">{rank}</TableCell>
             <TableCell>
               <span className="inline-flex items-center gap-1.5">
-                <span className="font-medium">{row.handle}</span>
+                <Link
+                  to={`/u/${encodeURIComponent(row.handle)}`}
+                  className="hover:text-primary font-medium underline-offset-4 hover:underline"
+                >
+                  {row.handle}
+                </Link>
                 {row.role === 'owner' ? (
                   <Crown role="img" aria-label="Owner" className="text-league size-3.5 shrink-0" />
                 ) : null}

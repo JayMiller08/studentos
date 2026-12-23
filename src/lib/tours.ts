@@ -147,6 +147,34 @@ export const PAGE_TOURS: PageTour[] = [
   },
 
   {
+    id: 'profile',
+    path: '/app/profile',
+    label: 'Profile',
+    steps: [
+      {
+        target: '[data-tour="profile-hero"]',
+        title: 'Your handle-only identity',
+        body: 'Customize your banner theme, avatar, live status bubble, and short bio. Real names and emails stay private.',
+      },
+      {
+        target: '[data-tour="profile-kudos"]',
+        title: 'One-tap kudos',
+        body: 'Friends and squadmates can react to your progress once a day with cheers, fire, hype, or inspiration.',
+      },
+      {
+        target: '[data-tour="profile-heatmap"]',
+        title: '12-week consistency',
+        body: 'Every focus session and habit check-in lights up your activity grid without sharing private habit names.',
+      },
+      {
+        target: '[data-tour="profile-trophies"]',
+        title: 'Pin your favorite trophies',
+        body: 'Spotlight up to 3 unlocked badges at the top of your showcase.',
+      },
+    ],
+  },
+
+  {
     id: 'settings',
     path: '/app/settings',
     label: 'Settings',

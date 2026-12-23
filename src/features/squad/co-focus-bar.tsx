@@ -3,7 +3,14 @@ import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { useMySquad, useSendSquadNudge, useSquadBoard } from '@/features/squad/hooks'
+import { useSquadChannel } from '@/features/squad/use-squad-presence'
 
 /**
  * Live co-focus strip shown on the Focus page when the user belongs to a squad.
@@ -13,6 +20,7 @@ export function CoFocusBar({ onInviteSent }: { onInviteSent?: () => void }) {
   const squad = useMySquad()
   const board = useSquadBoard(Boolean(squad.data), { poll: true })
   const sendNudge = useSendSquadNudge()
+  const { broadcastUpdate } = useSquadChannel(squad.data?.id)
 
   if (!squad.data) return null
 
@@ -20,12 +28,15 @@ export function CoFocusBar({ onInviteSent }: { onInviteSent?: () => void }) {
   const focusing = teammates.filter((member) => member.isFocusing)
   const idle = teammates.filter((member) => !member.isFocusing)
 
-  function inviteIdle() {
-    const target = idle[0]
-    if (!target) return
+  function inviteMate(handle: string) {
     sendNudge.mutate(
-      { targetHandle: target.handle, kind: 'focus_invite' },
-      { onSuccess: () => onInviteSent?.() },
+      { targetHandle: handle, kind: 'focus_invite' },
+      {
+        onSuccess: () => {
+          broadcastUpdate()
+          onInviteSent?.()
+        },
+      },
     )
   }
 
@@ -42,7 +53,12 @@ export function CoFocusBar({ onInviteSent }: { onInviteSent?: () => void }) {
             {focusing.map((mate) => (
               <Badge key={mate.handle} variant="secondary" className="gap-1.5 font-normal">
                 <span aria-hidden className="bg-success size-2 animate-pulse rounded-full" />
-                <span className="font-medium">@{mate.handle}</span>
+                <Link
+                  to={`/u/${encodeURIComponent(mate.handle)}`}
+                  className="font-medium underline-offset-4 hover:underline"
+                >
+                  @{mate.handle}
+                </Link>
                 <span className="text-muted-foreground text-xs">
                   {mate.focusMode === 'deep_work' ? 'Deep work' : 'Pomodoro'}
                 </span>
@@ -56,15 +72,30 @@ export function CoFocusBar({ onInviteSent }: { onInviteSent?: () => void }) {
         )}
 
         <div className="flex shrink-0 items-center gap-2">
-          {idle.length > 0 ? (
+          {idle.length === 1 ? (
             <Button
               size="sm"
               variant="outline"
               disabled={sendNudge.isPending}
-              onClick={inviteIdle}
+              onClick={() => inviteMate(idle[0]!.handle)}
             >
               <Send className="size-3.5" /> Invite @{idle[0]!.handle}
             </Button>
+          ) : idle.length > 1 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline" disabled={sendNudge.isPending}>
+                  <Send className="size-3.5" /> Invite to focus
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {idle.map((mate) => (
+                  <DropdownMenuItem key={mate.handle} onSelect={() => inviteMate(mate.handle)}>
+                    @{mate.handle}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : null}
           <Button asChild size="sm" variant="ghost">
             <Link to="/app/squad">Squad</Link>

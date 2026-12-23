@@ -1,4 +1,14 @@
 import {
+  activityLevel,
+  KUDOS_DAILY_CAP,
+  KUDOS_TARGET_COOLDOWN_HOURS,
+  normalizeBannerTheme,
+  normalizeVisibility,
+  PROFILE_KUDOS_MESSAGES,
+  PROFILE_KUDOS_META,
+  type HeatmapPoint,
+} from '@/lib/profile-social'
+import {
   FOCUS_STATUS_STALE_MS,
   handleProblem,
   INVITE_DAILY_CAP,
@@ -17,8 +27,19 @@ import {
 } from '@/lib/squads'
 import { effectiveStreak } from '@/lib/streak'
 import { supabase } from '@/lib/supabase'
+import { toDateKey } from '@/lib/utils'
 import { byUser, DbError, rpc, SQUAD_FULL, table } from '@/services/db'
-import type { AppNotification, Profile, XpLedgerEntry } from '@/types/models'
+import type {
+  Achievement,
+  AppNotification,
+  BannerThemeId,
+  HabitLog,
+  Profile,
+  ProfileKudosKind,
+  ProfileVisibility,
+  StudySession,
+  XpLedgerEntry,
+} from '@/types/models'
 
 /**
  * Squads — handle-only accountability groups with weekly XP, streaks,
@@ -65,13 +86,71 @@ export interface FocusStatusInput {
   endsAt?: string | null
 }
 
-export interface PublicProfilePreview {
+export interface PublicProfileBadge {
+  badgeId: string
+  unlockedAt: string
+}
+
+export interface ProfileKudosCounts {
+  fire: number
+  clap: number
+  bolt: number
+  target: number
+  total: number
+}
+
+export interface ProfileMilestone {
+  kind: 'badge' | 'kudos'
+  id: string
+  badgeId: string | null
+  kudosKind: ProfileKudosKind | null
+  senderHandle: string | null
+  at: string
+}
+
+export interface PublicSquadMate {
   handle: string
   level: number
   streak: number
+  isFocusing: boolean
+  focusMode: SquadFocusMode | null
+  avatarUrl: string | null
+  avatarPreset: string | null
+}
+
+export interface PublicProfilePreview {
+  handle: string
+  level: number
+  xp: number
+  streak: number
+  longestStreak: number
   inSquad: boolean
   squadName: string | null
+  squadMemberCount: number
   isMe: boolean
+  isSquadmate: boolean
+  joinedAt: string
+  avatarUrl: string | null
+  avatarPreset: string | null
+  bannerTheme: BannerThemeId
+  bio: string | null
+  statusEmoji: string | null
+  statusText: string | null
+  goals: string[]
+  visibility: ProfileVisibility
+  isFocusing: boolean
+  focusMode: SquadFocusMode | null
+  focusStartedAt: string | null
+  focusEndsAt: string | null
+  weekFocusMinutes: number | null
+  totalFocusMinutes: number | null
+  pinnedBadges: string[]
+  unlockedBadges: PublicProfileBadge[]
+  heatmap: Array<{ date: string; level: HeatmapPoint['level'] }>
+  kudosCounts: ProfileKudosCounts
+  viewerKudosToday: ProfileKudosKind | null
+  recentMilestones: ProfileMilestone[]
+  squadMates: PublicSquadMate[]
 }
 
 export interface SquadInvitePreview {
@@ -173,13 +252,62 @@ interface InvitationRow {
   responded_at: string | null
 }
 
+interface KudosRow {
+  id: string
+  sender_user_id: string
+  recipient_user_id: string
+  kind: ProfileKudosKind
+  created_at: string
+}
+
 interface PublicProfileRow {
   handle: string
   level: number
+  xp: number
   streak: number
+  longest_streak: number
   in_squad: boolean
   squad_name: string | null
+  squad_member_count: number
   is_me: boolean
+  is_squadmate: boolean
+  joined_at: string
+  avatar_url: string | null
+  avatar_preset: string | null
+  banner_theme: string | null
+  bio: string | null
+  status_emoji: string | null
+  status_text: string | null
+  goals: string[] | null
+  profile_visibility: Partial<ProfileVisibility> | null
+  is_focusing: boolean
+  focus_mode: SquadFocusMode | null
+  focus_started_at: string | null
+  focus_ends_at: string | null
+  week_focus_minutes: number | null
+  total_focus_minutes: number | null
+  pinned_badges: string[] | null
+  unlocked_badges: Array<{ badge_id: string; unlocked_at: string }> | null
+  heatmap: Array<{ date: string; level: number }> | null
+  kudos_counts: Partial<ProfileKudosCounts> | null
+  viewer_kudos_today: ProfileKudosKind | null
+  recent_milestones: Array<{
+    kind: 'badge' | 'kudos'
+    id: string
+    badge_id: string | null
+    kudos_kind: ProfileKudosKind | null
+    sender_handle: string | null
+    at: string
+  }> | null
+  squad_mates: Array<{
+    handle: string
+    level: number
+    streak: number
+    is_focusing: boolean
+    focus_mode: SquadFocusMode | null
+    avatar_url: string | null
+    avatar_preset: string | null
+  }> | null
 }
 
 interface InvitePreviewRow {
@@ -233,6 +361,7 @@ const members = () => table<MemberRow>('squad_members')
 const failures = () => table<{ id: string; user_id: string; at: string }>('squad_join_failures')
 const nudges = () => table<NudgeRow>('squad_nudges')
 const invitationsTable = () => table<InvitationRow>('squad_invitations')
+const kudosTable = () => table<KudosRow>('profile_kudos')
 
 async function membershipOf(userId: string): Promise<MemberRow | null> {
   const [row] = await members().list({ filters: byUser(userId) })
@@ -253,9 +382,28 @@ async function freshCode(): Promise<string> {
   }
 }
 
+async function maybeClaimLocalProfileHandle(userId: string, handle: string): Promise<void> {
+  const all = await table<Profile>('profiles').list()
+  const me = all.find((p) => p.id === userId)
+  if (!me || me.handle) return
+  const collision = all.some(
+    (p) => p.id !== userId && p.handle && p.handle.toLowerCase() === handle.toLowerCase(),
+  )
+  if (collision) return
+  await table<Profile>('profiles').update(userId, { handle })
+}
+
 async function settleAfterLeave(squadId: string): Promise<void> {
   const left = await membersOf(squadId)
   if (left.length === 0) {
+    const [staleInvites, staleNudges] = await Promise.all([
+      invitationsTable().list({ filters: [{ column: 'squad_id', op: 'eq', value: squadId }] }),
+      nudges().list({ filters: [{ column: 'squad_id', op: 'eq', value: squadId }] }),
+    ])
+    await Promise.all([
+      ...staleInvites.map((row) => invitationsTable().remove(row.id)),
+      ...staleNudges.map((row) => nudges().remove(row.id)),
+    ])
     await squads().remove(squadId)
     return
   }
@@ -273,7 +421,9 @@ async function ownedSquad(userId: string): Promise<MemberRow> {
 
 async function standingOf(row: MemberRow, userId: string): Promise<SquadStanding> {
   const week = studyWeek()
-  const live = isLiveFocus(row)
+  const profile = await table<Profile>('profiles').get(row.user_id)
+  const shareFocus = profile?.notification_prefs?.share_focus_status !== false
+  const live = shareFocus && isLiveFocus(row)
   const base = {
     handle: row.handle,
     isMe: row.user_id === userId,
@@ -290,10 +440,7 @@ async function standingOf(row: MemberRow, userId: string): Promise<SquadStanding
       streak: row.demo_streak ?? 0,
     }
   }
-  const [ledger, profile] = await Promise.all([
-    table<XpLedgerEntry>('xp_ledger').list({ filters: byUser(row.user_id) }),
-    table<Profile>('profiles').get(row.user_id),
-  ])
+  const ledger = await table<XpLedgerEntry>('xp_ledger').list({ filters: byUser(row.user_id) })
   const from = week.start.getTime()
   const to = week.end.getTime()
   return {
@@ -343,6 +490,7 @@ const local = {
       role: 'owner',
       joined_at: new Date().toISOString(),
     })
+    await maybeClaimLocalProfileHandle(userId, handle.trim())
     return { squadId: squad.id, joinCode: squad.join_code }
   },
 
@@ -372,6 +520,7 @@ const local = {
       role: 'member',
       joined_at: new Date().toISOString(),
     })
+    await maybeClaimLocalProfileHandle(userId, wanted)
     return { squadId: squad.id, name: squad.name }
   },
 
@@ -508,20 +657,237 @@ const local = {
   async publicProfile(handle: string, viewerUserId?: string | null): Promise<PublicProfilePreview | null> {
     const clean = handle.trim().toLowerCase()
     if (!clean) return null
-    const profiles = await table<Profile>('profiles').list()
-    const target = profiles.find((p) => p.handle?.toLowerCase() === clean)
+    const allProfiles = await table<Profile>('profiles').list()
+    const target = allProfiles.find((p) => p.handle?.toLowerCase() === clean)
     if (!target || !target.handle) return null
+
+    const isMe = Boolean(viewerUserId && target.id === viewerUserId)
+    const visibility = normalizeVisibility(target.profile_visibility)
+    const showHeatmap = isMe || visibility.show_heatmap
+    const showBadges = isMe || visibility.show_badges
+    const showFocus = isMe || visibility.show_focus_hours
+    const showActivity = isMe || visibility.show_activity
+    const shareFocus = target.notification_prefs?.share_focus_status !== false
 
     const membership = await membershipOf(target.id)
     const squad = membership ? await squads().get(membership.squad_id) : null
+    const squadMembers = squad ? await membersOf(squad.id) : []
+    const isSquadmate = Boolean(
+      viewerUserId && !isMe && squadMembers.some((m) => m.user_id === viewerUserId),
+    )
+    const live = Boolean(membership && shareFocus && isLiveFocus(membership))
+
+    const profileById = new Map(allProfiles.map((p) => [p.id, p]))
+    const squadMates: PublicSquadMate[] =
+      viewerUserId && squad
+        ? squadMembers
+            .filter((m) => m.user_id !== target.id)
+            .sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : a.handle.localeCompare(b.handle)))
+            .map((m) => {
+              const mp = profileById.get(m.user_id)
+              const mateLive =
+                mp?.notification_prefs?.share_focus_status !== false && isLiveFocus(m)
+              return {
+                handle: m.handle,
+                level: mp?.level ?? 1,
+                streak: m.demo_streak ?? effectiveStreak(mp),
+                isFocusing: mateLive,
+                focusMode: mateLive ? (m.focus_mode ?? null) : null,
+                avatarUrl: mp?.avatar_url ?? null,
+                avatarPreset: mp?.avatar_preset ?? null,
+              }
+            })
+        : []
+
+    let weekFocusMinutes: number | null = null
+    let totalFocusMinutes: number | null = null
+    let unlockedBadges: PublicProfileBadge[] = []
+    let heatmap: Array<{ date: string; level: HeatmapPoint['level'] }> = []
+    const week = studyWeek()
+
+    const [sessions, habitLogs, achievements, allKudos] = await Promise.all([
+      showFocus || showHeatmap
+        ? table<StudySession>('study_sessions').list({ filters: byUser(target.id) })
+        : Promise.resolve([]),
+      showHeatmap
+        ? table<HabitLog>('habit_logs').list({ filters: byUser(target.id) })
+        : Promise.resolve([]),
+      showBadges || showActivity
+        ? table<Achievement>('achievements').list({
+            filters: byUser(target.id),
+            orderBy: { column: 'unlocked_at', ascending: false },
+          })
+        : Promise.resolve([]),
+      kudosTable().list({
+        filters: [{ column: 'recipient_user_id', op: 'eq', value: target.id }],
+        orderBy: { column: 'created_at', ascending: false },
+      }),
+    ])
+
+    if (showFocus) {
+      totalFocusMinutes = sessions.reduce((sum, s) => sum + Math.max(0, s.minutes), 0)
+      const from = week.start.getTime()
+      const to = week.end.getTime()
+      weekFocusMinutes = sessions
+        .filter((s) => {
+          const ms = Date.parse(s.started_at)
+          return ms >= from && ms < to
+        })
+        .reduce((sum, s) => sum + Math.max(0, s.minutes), 0)
+    }
+
+    if (showBadges) {
+      unlockedBadges = achievements.map((a) => ({
+        badgeId: a.badge_id,
+        unlockedAt: a.unlocked_at,
+      }))
+    }
+
+    if (showHeatmap) {
+      const minsByDay = new Map<string, number>()
+      for (const s of sessions) {
+        if (s.minutes <= 0) continue
+        const key = toDateKey(new Date(s.started_at))
+        minsByDay.set(key, (minsByDay.get(key) ?? 0) + s.minutes)
+      }
+      const habitsByDay = new Map<string, number>()
+      for (const h of habitLogs) {
+        habitsByDay.set(h.log_date, (habitsByDay.get(h.log_date) ?? 0) + 1)
+      }
+      const allDays = new Set([...minsByDay.keys(), ...habitsByDay.keys()])
+      heatmap = [...allDays]
+        .sort()
+        .map((date) => ({
+          date,
+          level: activityLevel(minsByDay.get(date) ?? 0, habitsByDay.get(date) ?? 0),
+        }))
+        .filter((pt) => pt.level > 0)
+    }
+
+    const kudosCounts: ProfileKudosCounts = { fire: 0, clap: 0, bolt: 0, target: 0, total: 0 }
+    for (const row of allKudos) {
+      kudosCounts[row.kind] = (kudosCounts[row.kind] ?? 0) + 1
+      kudosCounts.total += 1
+    }
+
+    const dayAgo = Date.now() - KUDOS_TARGET_COOLDOWN_HOURS * 60 * 60 * 1000
+    const viewerKudosToday =
+      viewerUserId && !isMe
+        ? (allKudos.find(
+            (row) => row.sender_user_id === viewerUserId && Date.parse(row.created_at) > dayAgo,
+          )?.kind ?? null)
+        : null
+
+    let recentMilestones: ProfileMilestone[] = []
+    if (showActivity) {
+      const badgeEvents: ProfileMilestone[] = showBadges
+        ? achievements.map((a) => ({
+            kind: 'badge',
+            id: a.id,
+            badgeId: a.badge_id,
+            kudosKind: null,
+            senderHandle: null,
+            at: a.unlocked_at,
+          }))
+        : []
+      const kudosEvents: ProfileMilestone[] = allKudos.map((k) => ({
+        kind: 'kudos',
+        id: k.id,
+        badgeId: null,
+        kudosKind: k.kind,
+        senderHandle: profileById.get(k.sender_user_id)?.handle ?? null,
+        at: k.created_at,
+      }))
+      recentMilestones = [...badgeEvents, ...kudosEvents]
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+        .slice(0, 8)
+    }
+
     return {
       handle: target.handle,
       level: target.level,
+      xp: target.xp ?? 0,
       streak: effectiveStreak(target),
+      longestStreak: Math.max(target.longest_streak ?? 0, effectiveStreak(target)),
       inSquad: Boolean(squad),
       squadName: squad?.name ?? null,
-      isMe: Boolean(viewerUserId && target.id === viewerUserId),
+      squadMemberCount: squadMembers.length,
+      isMe,
+      isSquadmate,
+      joinedAt: target.created_at,
+      avatarUrl: target.avatar_url ?? null,
+      avatarPreset: target.avatar_preset ?? null,
+      bannerTheme: normalizeBannerTheme(target.banner_theme),
+      bio: target.bio ?? null,
+      statusEmoji: target.status_emoji ?? null,
+      statusText: target.status_text ?? null,
+      goals: Array.isArray(target.goals) ? target.goals : [],
+      visibility,
+      isFocusing: live,
+      focusMode: live ? (membership?.focus_mode ?? null) : null,
+      focusStartedAt: live ? (membership?.focus_started_at ?? null) : null,
+      focusEndsAt: live ? (membership?.focus_ends_at ?? null) : null,
+      weekFocusMinutes,
+      totalFocusMinutes,
+      pinnedBadges: showBadges ? (target.pinned_badges ?? []).slice(0, 3) : [],
+      unlockedBadges,
+      heatmap,
+      kudosCounts,
+      viewerKudosToday,
+      recentMilestones,
+      squadMates,
     }
+  },
+
+  async sendKudos(
+    userId: string,
+    targetHandle: string,
+    kind: ProfileKudosKind,
+  ): Promise<{ id: string; kind: ProfileKudosKind }> {
+    if (!(kind in PROFILE_KUDOS_META)) {
+      throw new Error(PROFILE_KUDOS_MESSAGES.invalidKind)
+    }
+    const clean = targetHandle.trim().toLowerCase()
+    const allProfiles = await table<Profile>('profiles').list()
+    const target = allProfiles.find((p) => p.handle?.toLowerCase() === clean)
+    if (!target) throw new Error(SQUAD_MESSAGES.noUserWithHandle)
+    if (target.id === userId) throw new Error(PROFILE_KUDOS_MESSAGES.selfKudos)
+
+    const existing = await kudosTable().list({
+      filters: [{ column: 'sender_user_id', op: 'eq', value: userId }],
+    })
+    const now = Date.now()
+    const cooldownMs = KUDOS_TARGET_COOLDOWN_HOURS * 60 * 60 * 1000
+    const recentToTarget = existing.some(
+      (row) => row.recipient_user_id === target.id && now - Date.parse(row.created_at) < cooldownMs,
+    )
+    if (recentToTarget) throw new Error(PROFILE_KUDOS_MESSAGES.cooldown)
+
+    const sentLastDay = existing.filter((row) => now - Date.parse(row.created_at) < cooldownMs).length
+    if (sentLastDay >= KUDOS_DAILY_CAP) throw new Error(PROFILE_KUDOS_MESSAGES.dailyCap)
+
+    const inserted = await kudosTable().insert({
+      sender_user_id: userId,
+      recipient_user_id: target.id,
+      kind,
+    })
+
+    const sender = allProfiles.find((p) => p.id === userId)
+    if (target.notification_prefs?.squads !== false) {
+      const meta = PROFILE_KUDOS_META[kind]
+      await table<AppNotification>('notifications').insert({
+        user_id: target.id,
+        kind: 'squad',
+        title: `${meta.emoji} @${sender?.handle ?? 'A student'} sent you kudos`,
+        body: 'Open your profile to see your latest milestones and reactions.',
+        action_url: '/app/profile',
+        read_at: null,
+        scheduled_for: null,
+        sent_at: new Date().toISOString(),
+      })
+    }
+
+    return { id: inserted.id, kind: inserted.kind }
   },
 
   async previewInvite(code: string, inviterHandle?: string | null): Promise<SquadInvitePreview | null> {
@@ -688,6 +1054,7 @@ const local = {
       role: 'member',
       joined_at: new Date().toISOString(),
     })
+    await maybeClaimLocalProfileHandle(userId, wanted)
 
     const nowIso = new Date().toISOString()
     await invitationsTable().update(invite.id, { status: 'accepted', responded_at: nowIso })
@@ -840,16 +1207,86 @@ export const squadService = {
   async publicProfile(handle: string, viewerUserId?: string | null): Promise<PublicProfilePreview | null> {
     if (!supabase) return local.publicProfile(handle, viewerUserId)
     const [row] = await call<PublicProfileRow>('public_profile_by_handle', { p_handle: handle })
-    return row
-      ? {
-          handle: row.handle,
-          level: row.level,
-          streak: row.streak,
-          inSquad: row.in_squad,
-          squadName: row.squad_name,
-          isMe: row.is_me,
-        }
-      : null
+    if (!row) return null
+    return {
+      handle: row.handle,
+      level: row.level,
+      xp: row.xp ?? 0,
+      streak: row.streak,
+      longestStreak: row.longest_streak ?? row.streak,
+      inSquad: row.in_squad,
+      squadName: row.squad_name,
+      squadMemberCount: row.squad_member_count ?? 0,
+      isMe: row.is_me,
+      isSquadmate: Boolean(row.is_squadmate),
+      joinedAt: row.joined_at,
+      avatarUrl: row.avatar_url ?? null,
+      avatarPreset: row.avatar_preset ?? null,
+      bannerTheme: normalizeBannerTheme(row.banner_theme),
+      bio: row.bio ?? null,
+      statusEmoji: row.status_emoji ?? null,
+      statusText: row.status_text ?? null,
+      goals: Array.isArray(row.goals) ? row.goals : [],
+      visibility: normalizeVisibility(row.profile_visibility),
+      isFocusing: Boolean(row.is_focusing),
+      focusMode: row.focus_mode ?? null,
+      focusStartedAt: row.focus_started_at ?? null,
+      focusEndsAt: row.focus_ends_at ?? null,
+      weekFocusMinutes: row.week_focus_minutes ?? null,
+      totalFocusMinutes: row.total_focus_minutes ?? null,
+      pinnedBadges: Array.isArray(row.pinned_badges) ? row.pinned_badges.slice(0, 3) : [],
+      unlockedBadges: Array.isArray(row.unlocked_badges)
+        ? row.unlocked_badges.map((b) => ({ badgeId: b.badge_id, unlockedAt: b.unlocked_at }))
+        : [],
+      heatmap: Array.isArray(row.heatmap)
+        ? row.heatmap.map((pt) => ({
+            date: pt.date,
+            level: Math.max(0, Math.min(4, Math.round(pt.level))) as HeatmapPoint['level'],
+          }))
+        : [],
+      kudosCounts: {
+        fire: row.kudos_counts?.fire ?? 0,
+        clap: row.kudos_counts?.clap ?? 0,
+        bolt: row.kudos_counts?.bolt ?? 0,
+        target: row.kudos_counts?.target ?? 0,
+        total: row.kudos_counts?.total ?? 0,
+      },
+      viewerKudosToday: row.viewer_kudos_today ?? null,
+      recentMilestones: Array.isArray(row.recent_milestones)
+        ? row.recent_milestones.map((m) => ({
+            kind: m.kind,
+            id: m.id,
+            badgeId: m.badge_id ?? null,
+            kudosKind: m.kudos_kind ?? null,
+            senderHandle: m.sender_handle ?? null,
+            at: m.at,
+          }))
+        : [],
+      squadMates: Array.isArray(row.squad_mates)
+        ? row.squad_mates.map((mate) => ({
+            handle: mate.handle,
+            level: mate.level ?? 1,
+            streak: mate.streak ?? 0,
+            isFocusing: Boolean(mate.is_focusing),
+            focusMode: mate.focus_mode ?? null,
+            avatarUrl: mate.avatar_url ?? null,
+            avatarPreset: mate.avatar_preset ?? null,
+          }))
+        : [],
+    }
+  },
+
+  async sendKudos(
+    userId: string,
+    targetHandle: string,
+    kind: ProfileKudosKind,
+  ): Promise<{ id: string; kind: ProfileKudosKind }> {
+    if (!supabase) return local.sendKudos(userId, targetHandle, kind)
+    const [id] = await call<string>('send_profile_kudos', {
+      p_target_handle: targetHandle,
+      p_kind: kind,
+    })
+    return { id: id ?? '', kind }
   },
 
   async previewInvite(code: string, inviterHandle?: string | null): Promise<SquadInvitePreview | null> {

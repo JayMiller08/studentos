@@ -1,4 +1,5 @@
 import { isSupabaseConfigured } from '@/lib/env'
+import { normalizeBannerTheme, normalizeVisibility } from '@/lib/profile-social'
 import { handleProblem, SQUAD_MESSAGES } from '@/lib/squads'
 import { STARTING_STREAK_FREEZES } from '@/lib/streak'
 import { supabase } from '@/lib/supabase'
@@ -6,7 +7,11 @@ import { withTourDefaults } from '@/lib/tours'
 import { toDateKey } from '@/lib/utils'
 import { DbError, rpc, table } from '@/services/db'
 import type { AuthUser } from '@/services/auth-service'
-import { DEFAULT_NOTIFICATION_PREFS, type Profile } from '@/types/models'
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  DEFAULT_PROFILE_VISIBILITY,
+  type Profile,
+} from '@/types/models'
 
 const profiles = () => table<Profile>('profiles')
 
@@ -35,7 +40,13 @@ function withFreezeDefaults(profile: Profile): Profile {
 
 /** Every profile leaves this service with its optional fields settled. */
 function normalize(profile: Profile): Profile {
-  return withFreezeDefaults(withTourDefaults(profile))
+  const base = withFreezeDefaults(withTourDefaults(profile))
+  return {
+    ...base,
+    banner_theme: normalizeBannerTheme(base.banner_theme),
+    pinned_badges: Array.isArray(base.pinned_badges) ? base.pinned_badges.slice(0, 3) : [],
+    profile_visibility: normalizeVisibility(base.profile_visibility),
+  }
 }
 
 /** A real account starts empty and is filled in by onboarding. */
@@ -103,6 +114,13 @@ function demoStudent(user: AuthUser) {
     last_active_date: toDateKey(yesterday),
     streak_freezes: 2,
     onboarding_completed: true,
+    bio: 'CS student building consistent daily focus blocks and protecting the streak.',
+    status_emoji: '🎧',
+    status_text: 'Grinding algorithms',
+    banner_theme: 'aurora' as const,
+    avatar_preset: 'moon--aurora',
+    pinned_badges: ['first-pomodoro', 'streak-7', 'level-5'],
+    profile_visibility: DEFAULT_PROFILE_VISIBILITY,
   }
 }
 

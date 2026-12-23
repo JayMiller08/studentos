@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import * as React from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useAuth } from '@/app/providers/auth-provider'
 import { PageHeader } from '@/components/page-header'
@@ -114,11 +114,15 @@ function IncomingInvitesCard({ invitations }: { invitations: SquadInvitation[] }
   const respond = useRespondSquadInvite()
   const inputId = React.useId()
   const [handle, setHandle] = React.useState(profile?.handle ?? '')
+  const prefilledRef = React.useRef(Boolean(profile?.handle))
   const [error, setError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
-    if (!handle && profile?.handle) setHandle(profile.handle)
-  }, [profile?.handle, handle])
+    if (!prefilledRef.current && profile?.handle) {
+      prefilledRef.current = true
+      setHandle((current) => current || profile.handle || '')
+    }
+  }, [profile?.handle])
 
   if (invitations.length === 0) return null
 
@@ -520,7 +524,7 @@ function InviteCard({
   )
 }
 
-function SettingsCard({ squad }: { squad: MySquad }) {
+function SettingsCard({ squad, onUpdate }: { squad: MySquad; onUpdate: () => void }) {
   const rename = useRenameSquad()
   const leave = useLeaveSquad()
   const id = React.useId()
@@ -537,7 +541,10 @@ function SettingsCard({ squad }: { squad: MySquad }) {
     setProblem(found)
     if (!found) {
       rename.mutate(name, {
-        onSuccess: () => toast.success('Squad renamed.'),
+        onSuccess: () => {
+          toast.success('Squad renamed.')
+          onUpdate()
+        },
         onError: (error) => setProblem(error instanceof Error ? error.message : 'Unable to rename squad.'),
       })
     }
@@ -584,7 +591,7 @@ function SettingsCard({ squad }: { squad: MySquad }) {
           }
           confirmLabel="Leave"
           destructive
-          onConfirm={() => leave.mutate()}
+          onConfirm={() => leave.mutate(undefined, { onSuccess: () => onUpdate() })}
         />
       </div>
     </SectionCard>
@@ -617,9 +624,27 @@ function ActivityFeedCard({ inSquad }: { inSquad: boolean }) {
                   <span aria-hidden className="mr-1.5">
                     {meta.emoji}
                   </span>
-                  <span className="font-medium">{item.isFromMe ? 'You' : `@${item.senderHandle}`}</span>{' '}
+                  {item.isFromMe ? (
+                    <span className="font-medium">You</span>
+                  ) : (
+                    <Link
+                      to={`/u/${encodeURIComponent(item.senderHandle)}`}
+                      className="hover:text-primary font-medium underline-offset-4 hover:underline"
+                    >
+                      @{item.senderHandle}
+                    </Link>
+                  )}{' '}
                   <span className="text-muted-foreground">{verb}</span>{' '}
-                  <span className="font-medium">{item.isForMe ? 'you' : `@${item.recipientHandle}`}</span>
+                  {item.isForMe ? (
+                    <span className="font-medium">you</span>
+                  ) : (
+                    <Link
+                      to={`/u/${encodeURIComponent(item.recipientHandle)}`}
+                      className="hover:text-primary font-medium underline-offset-4 hover:underline"
+                    >
+                      @{item.recipientHandle}
+                    </Link>
+                  )}
                 </p>
                 <span className="text-muted-foreground shrink-0 text-xs whitespace-nowrap">
                   {formatDistanceToNow(parseISO(item.createdAt), { addSuffix: true })}
@@ -720,7 +745,7 @@ function InSquad({
               <SquadStandings
                 standings={standings}
                 canRemove={squad.role === 'owner'}
-                onRemove={(handle) => remove.mutate(handle)}
+                onRemove={(handle) => remove.mutate(handle, { onSuccess: () => broadcastUpdate() })}
                 nudging={sendNudge.isPending}
                 onNudge={(handle, kind) =>
                   sendNudge.mutate(
@@ -745,7 +770,7 @@ function InSquad({
             description="Share your personal handle-only profile or QR card image."
             onOpenScanner={() => setScannerOpen(true)}
           />
-          <SettingsCard squad={squad} />
+          <SettingsCard squad={squad} onUpdate={broadcastUpdate} />
         </div>
       </div>
 

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import migration00016 from '../../../supabase/migrations/00016_xp_integrity.sql?raw'
 import migration00021 from '../../../supabase/migrations/00021_core_security_and_pivot_decouple.sql?raw'
+import migration00025 from '../../../supabase/migrations/00025_hidden_achievements.sql?raw'
 import dbSource from '../db.ts?raw'
 import { ACTIVITY_RULES, BADGE_THRESHOLDS, BADGES } from '@/services/gamification-service'
 
 const sql16 = migration00016.replace(/--[^\n]*/g, '')
 const sql21 = migration00021.replace(/--[^\n]*/g, '')
+const sql25 = migration00025.replace(/--[^\n]*/g, '')
 
 function functionBody(name: string, from: string): string {
   const start = from.indexOf(`create or replace function public.${name}(`)
@@ -54,16 +56,13 @@ describe('00021 canonical XP integrity & security hardening', () => {
     expect(sql21).toContain('revoke all on function public.is_admin() from public;')
   })
 
-  it('decouples badge_earned() from retired assignments/notes tables and matches BADGES', () => {
+  it('decouples 00021 badge_earned() from retired assignments/notes tables', () => {
     const body = functionBody('badge_earned', sql21)
     expect(body).not.toContain('public.assignments')
     expect(body).not.toContain('public.notes')
+    const baseStandardIds = BADGES.filter((b) => !b.hidden).map((b) => b.id).sort()
     const ruled = [...body.matchAll(/when '([\w-]+)' then/g)].map((m) => m[1]).sort()
-    expect(ruled).toEqual(BADGES.map((b) => b.id).sort())
-    for (const [badgeId, threshold] of Object.entries(BADGE_THRESHOLDS)) {
-      const branch = body.split(`when '${badgeId}' then`)[1]
-      expect(Number(branch?.match(/>=\s*(\d+)/)?.[1])).toBe(threshold)
-    }
+    expect(ruled).toEqual(baseStandardIds)
   })
 
   it('adds atomic log_focus_session RPC granted only to authenticated', () => {
@@ -74,5 +73,32 @@ describe('00021 canonical XP integrity & security hardening', () => {
 
   it('retains base progress lock trigger in 00016', () => {
     expect(sql16).toContain('create trigger profiles_guard_progress')
+  })
+})
+
+describe('00025 hidden achievements catalog & verification', () => {
+  it('seeds every badge in BADGES with matching hidden flags and rewards', () => {
+    expect(sql25).toContain('add column if not exists hidden boolean not null default false')
+    for (const badge of BADGES) {
+      expect(sql25, `seeds ${badge.id}`).toContain(`('${badge.id}'`)
+    }
+    expect(BADGES.filter((b) => b.hidden).length).toBeGreaterThanOrEqual(16)
+  })
+
+  it('covers all 24 badges and thresholds in badge_earned() without retired tables', () => {
+    const body = functionBody('badge_earned', sql25)
+    expect(body).not.toContain('public.assignments')
+    expect(body).not.toContain('public.notes')
+    const ruled = [...body.matchAll(/when '([\w-]+)' then/g)].map((m) => m[1]).sort()
+    expect(ruled).toEqual(BADGES.map((b) => b.id).sort())
+    for (const [badgeId, threshold] of Object.entries(BADGE_THRESHOLDS)) {
+      const after = body.split(`when '${badgeId}' then`)[1] ?? ''
+      const nextWhen = after.search(/\b(when|else)\b/)
+      const branch = nextWhen >= 0 ? after.slice(0, nextWhen) : after
+      const matches = [...branch.matchAll(/>=\s*(\d+)/g)]
+      expect(Number(matches.at(-1)?.[1]), badgeId).toBe(threshold)
+    }
+    expect(sql25).toContain('revoke all on function public.badge_earned(uuid, text) from anon;')
+    expect(sql25).toContain('revoke all on function public.badge_earned(uuid, text) from authenticated;')
   })
 })

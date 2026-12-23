@@ -5,6 +5,7 @@ import {
   Settings,
   Timer,
   Trophy,
+  UserRound,
   Users,
 } from 'lucide-react'
 
@@ -41,7 +42,10 @@ export const NAV_SECTIONS: NavSection[] = [
   },
   {
     label: 'Account',
-    items: [{ to: '/app/settings', label: 'Settings', icon: Settings }],
+    items: [
+      { to: '/app/profile', label: 'Profile', icon: UserRound },
+      { to: '/app/settings', label: 'Settings', icon: Settings },
+    ],
   },
 ]
 

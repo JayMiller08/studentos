@@ -56,7 +56,15 @@ export function StartSquadForm() {
   const id = React.useId()
   const [name, setName] = React.useState('')
   const [handle, setHandle] = React.useState(profile?.handle ?? '')
+  const prefilledRef = React.useRef(Boolean(profile?.handle))
   const [problem, setProblem] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!prefilledRef.current && profile?.handle) {
+      prefilledRef.current = true
+      setHandle((current) => current || profile.handle || '')
+    }
+  }, [profile?.handle])
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -116,7 +124,15 @@ export function JoinSquadForm({
   const id = React.useId()
   const [code, setCode] = React.useState(() => (prefillCode ? formatCode(normalizeCode(prefillCode)) : ''))
   const [handle, setHandle] = React.useState(profile?.handle ?? '')
+  const prefilledRef = React.useRef(Boolean(profile?.handle))
   const [problem, setProblem] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!prefilledRef.current && profile?.handle) {
+      prefilledRef.current = true
+      setHandle((current) => current || profile.handle || '')
+    }
+  }, [profile?.handle])
 
   React.useEffect(() => {
     if (prefillCode) {

@@ -27,11 +27,15 @@ export function SquadInvitePage() {
 
   const handleInputId = React.useId()
   const [handle, setHandle] = React.useState(profile?.handle ?? '')
+  const prefilledRef = React.useRef(Boolean(profile?.handle))
   const [error, setError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
-    if (!handle && profile?.handle) setHandle(profile.handle)
-  }, [profile?.handle, handle])
+    if (!prefilledRef.current && profile?.handle) {
+      prefilledRef.current = true
+      setHandle((current) => current || profile.handle || '')
+    }
+  }, [profile?.handle])
 
   function rememberAndAuth() {
     setPendingRedirect(`${location.pathname}${location.search}`)
