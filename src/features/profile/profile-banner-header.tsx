@@ -35,6 +35,7 @@ export interface ProfileBannerHeaderProps {
   data: PublicProfilePreview
   isOwnerMode: boolean
   isAuthenticated: boolean
+  hasHandle?: boolean
   mySquadName?: string | null
   invited?: boolean
   invitePending?: boolean
@@ -42,6 +43,7 @@ export interface ProfileBannerHeaderProps {
   previewAsVisitor?: boolean
   onTogglePreview?: () => void
   onCustomize?: () => void
+  onEditHandle?: () => void
   onOpenShare?: () => void
   onInvite?: () => void
   onNudge?: (kind: SquadNudgeKind) => void
@@ -53,6 +55,7 @@ export function ProfileBannerHeader({
   data,
   isOwnerMode,
   isAuthenticated,
+  hasHandle = true,
   mySquadName,
   invited = false,
   invitePending = false,
@@ -60,6 +63,7 @@ export function ProfileBannerHeader({
   previewAsVisitor = false,
   onTogglePreview,
   onCustomize,
+  onEditHandle,
   onOpenShare,
   onInvite,
   onNudge,
@@ -233,10 +237,26 @@ export function ProfileBannerHeader({
 
         {/* Handle, meta, status bubble, bio, goals */}
         <div className="mt-4 space-y-3">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <h1 className="font-display text-2xl font-bold tracking-tight break-all sm:text-3xl">
               @{data.handle}
             </h1>
+            {isOwnerMode && !previewAsVisitor && onEditHandle ? (
+              <Button
+                type="button"
+                variant={hasHandle ? 'ghost' : 'outline'}
+                size="sm"
+                onClick={onEditHandle}
+                aria-label={hasHandle ? 'Edit username' : 'Set up username'}
+                className={cn(
+                  'h-7 px-2.5 text-xs',
+                  hasHandle ? 'text-muted-foreground hover:text-foreground' : null,
+                )}
+              >
+                <Pencil aria-hidden className="size-3.5" />
+                {hasHandle ? 'Edit' : 'Set up username'}
+              </Button>
+            ) : null}
             {joinedLabel ? (
               <span className="text-muted-foreground inline-flex items-center gap-1 text-xs">
                 <Calendar aria-hidden className="size-3.5" />
