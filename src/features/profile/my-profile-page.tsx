@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label'
 import { CardSkeleton } from '@/components/ui/page-skeleton'
 import { useAchievements } from '@/features/gamification/hooks'
 import { CustomizeProfileDialog } from '@/features/profile/customize-profile-dialog'
+import { EditHandleDialog } from '@/features/profile/edit-handle-dialog'
 import { SocialProfileView } from '@/features/profile/social-profile-view'
 import { useMySquad, usePublicProfile, useSetProfileHandle, useSquadBoard } from '@/features/squad/hooks'
 import { activityLevel, normalizeBannerTheme, normalizeVisibility } from '@/lib/profile-social'
@@ -100,6 +101,7 @@ export function MyProfilePage() {
   const [previewAsVisitor, setPreviewAsVisitor] = React.useState(false)
   const [customizeOpen, setCustomizeOpen] = React.useState(false)
   const [customizeTab, setCustomizeTab] = React.useState<'identity' | 'status' | 'showcase'>('identity')
+  const [editHandleOpen, setEditHandleOpen] = React.useState(false)
 
   const openCustomize = React.useCallback((tab: 'identity' | 'status' | 'showcase' = 'identity') => {
     setCustomizeTab(tab)
@@ -192,6 +194,7 @@ export function MyProfilePage() {
     if (!base || !profile) return base
     return {
       ...base,
+      handle: handle ?? base.handle,
       avatarUrl: profile.avatar_url ?? null,
       avatarPreset: profile.avatar_preset ?? null,
       bannerTheme: normalizeBannerTheme(profile.banner_theme),
@@ -202,7 +205,7 @@ export function MyProfilePage() {
       pinnedBadges: (profile.pinned_badges ?? []).slice(0, 3),
       visibility: normalizeVisibility(profile.profile_visibility),
     }
-  }, [publicQuery.data, fallbackData, profile])
+  }, [publicQuery.data, fallbackData, profile, handle])
 
   const unlockedBadgeIds = React.useMemo(
     () => (viewData?.unlockedBadges ?? []).map((b) => b.badgeId),
@@ -240,20 +243,29 @@ export function MyProfilePage() {
           data={viewData}
           isOwnerMode
           isAuthenticated
+          hasHandle={Boolean(handle)}
           previewAsVisitor={previewAsVisitor}
           onTogglePreview={() => setPreviewAsVisitor((prev) => !prev)}
           onCustomize={openCustomize}
+          onEditHandle={() => setEditHandleOpen(true)}
         />
       ) : null}
 
       {profile ? (
-        <CustomizeProfileDialog
-          open={customizeOpen}
-          onOpenChange={setCustomizeOpen}
-          profile={profile}
-          unlockedBadgeIds={unlockedBadgeIds}
-          defaultTab={customizeTab}
-        />
+        <>
+          <CustomizeProfileDialog
+            open={customizeOpen}
+            onOpenChange={setCustomizeOpen}
+            profile={profile}
+            unlockedBadgeIds={unlockedBadgeIds}
+            defaultTab={customizeTab}
+          />
+          <EditHandleDialog
+            open={editHandleOpen}
+            onOpenChange={setEditHandleOpen}
+            currentHandle={handle}
+          />
+        </>
       ) : null}
     </div>
   )

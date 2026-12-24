@@ -304,12 +304,99 @@ describe('MyProfilePage', () => {
     expect(document.body.querySelectorAll('[aria-label="Profile icon"] [role="radio"]').length).toBe(24)
     expect(document.body.querySelectorAll('[aria-label="Icon color"] [role="radio"]').length).toBe(7)
   })
+
+  it('shows an edit button next to the username to change it and hides it in visitor preview', () => {
+    mockState.publicProfile = makePublic({
+      handle: 'night_owl',
+      isMe: true,
+      isSquadmate: false,
+    })
+    const el = renderRoute(<MyProfilePage />, '/app/profile', '/app/profile')
+
+    const editBtn = el.querySelector<HTMLButtonElement>('button[aria-label="Edit username"]')
+    expect(editBtn).not.toBeNull()
+
+    React.act(() => editBtn!.click())
+    expect(document.body.textContent).toContain('Edit username')
+
+    const input = document.body.querySelector<HTMLInputElement>('input[placeholder="e.g. night_owl"]')!
+    expect(input.value).toBe('night_owl')
+
+    // Invalid handle shows validation error instead of calling mutation
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    React.act(() => {
+      nativeInputSetter.call(input, 'a')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const form = input.closest('form')!
+    React.act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('3 to 20')
+    expect(mockState.setHandle).not.toHaveBeenCalled()
+
+    // Valid handle strips leading @ and submits
+    React.act(() => {
+      nativeInputSetter.call(input, '@study_pro')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    React.act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(mockState.setHandle).toHaveBeenCalledWith(
+      'study_pro',
+      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+    )
+
+    // Close dialog and verify visitor preview hides edit button
+    const cancelBtn = [...document.body.querySelectorAll('button')].find((b) =>
+      b.textContent?.trim() === 'Cancel',
+    )!
+    React.act(() => cancelBtn.click())
+
+    const previewBtn = [...el.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Preview'),
+    )!
+    React.act(() => previewBtn.click())
+    expect(el.querySelector('button[aria-label="Edit username"]')).toBeNull()
+  })
+
+  it('shows a Set up username button next to the placeholder handle when no handle is claimed', () => {
+    mockState.profile = makeProfile({ handle: null })
+    mockState.publicProfile = null
+    const el = renderRoute(<MyProfilePage />, '/app/profile', '/app/profile')
+
+    expect(el.textContent).toContain('@you')
+    const setupBtn = el.querySelector<HTMLButtonElement>('button[aria-label="Set up username"]')
+    expect(setupBtn).not.toBeNull()
+
+    React.act(() => setupBtn!.click())
+    expect(document.body.textContent).toContain('Set up your username')
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const input = dialog.querySelector<HTMLInputElement>('input[placeholder="e.g. night_owl"]')!
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    React.act(() => {
+      nativeInputSetter.call(input, 'fresh_handle')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const form = input.closest('form')!
+    React.act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(mockState.setHandle).toHaveBeenCalledWith(
+      'fresh_handle',
+      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+    )
+  })
 })
 
 describe('PublicProfilePage', () => {
   it('renders teammate live focus state, clickable squadmates, kudos bar, and zero PII', async () => {
     const el = renderRoute(<PublicProfilePage />, '/u/thandi_m', '/u/:handle')
     expect(el.textContent).toContain('@thandi_m')
+    expect(el.querySelector('button[aria-label="Edit username"]')).toBeNull()
+    expect(el.querySelector('button[aria-label="Set up username"]')).toBeNull()
     expect(el.textContent).toContain('Focusing')
     expect(el.textContent).toContain('Nudge')
     expect(el.textContent).toContain('@lebo_k')

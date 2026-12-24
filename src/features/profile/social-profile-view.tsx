@@ -21,6 +21,7 @@ export interface SocialProfileViewProps {
   data: PublicProfilePreview
   isOwnerMode: boolean
   isAuthenticated: boolean
+  hasHandle?: boolean
   previewAsVisitor?: boolean
   mySquadName?: string | null
   invited?: boolean
@@ -30,6 +31,7 @@ export interface SocialProfileViewProps {
   nudgePending?: boolean
   onTogglePreview?: () => void
   onCustomize?: (tab?: 'identity' | 'status' | 'showcase') => void
+  onEditHandle?: () => void
   onSendKudos?: (kind: ProfileKudosKind) => void
   onInvite?: () => void
   onNudge?: (kind: SquadNudgeKind) => void
@@ -45,6 +47,7 @@ export function SocialProfileView({
   data,
   isOwnerMode,
   isAuthenticated,
+  hasHandle = true,
   previewAsVisitor = false,
   mySquadName,
   invited = false,
@@ -54,6 +57,7 @@ export function SocialProfileView({
   nudgePending = false,
   onTogglePreview,
   onCustomize,
+  onEditHandle,
   onSendKudos,
   onInvite,
   onNudge,
@@ -88,6 +92,7 @@ export function SocialProfileView({
           data={data}
           isOwnerMode={isOwnerMode}
           isAuthenticated={effectiveIsAuth}
+          hasHandle={hasHandle}
           mySquadName={mySquadName}
           invited={invited}
           invitePending={invitePending}
@@ -95,6 +100,7 @@ export function SocialProfileView({
           previewAsVisitor={previewAsVisitor}
           onTogglePreview={onTogglePreview}
           onCustomize={onCustomize ? () => onCustomize('identity') : undefined}
+          onEditHandle={onEditHandle}
           onOpenShare={() => setShareOpen(true)}
           onInvite={onInvite}
           onNudge={onNudge}
