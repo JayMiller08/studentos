@@ -25,10 +25,19 @@ import {
   studyWeek,
   tidyName,
 } from '@/lib/squads'
+import {
+  activeSquadQuests,
+  scaleSquadQuestTarget,
+  SQUAD_QUEST_MESSAGES,
+  SQUAD_SWEEP_QUEST_ID,
+  SQUAD_SWEEP_REWARD,
+  type SquadQuestMetric,
+} from '@/lib/squad-quests'
 import { effectiveStreak } from '@/lib/streak'
 import { supabase } from '@/lib/supabase'
 import { toDateKey } from '@/lib/utils'
 import { byUser, DbError, rpc, SQUAD_FULL, table } from '@/services/db'
+import { awardXpLocally } from '@/services/gamification-service'
 import type {
   Achievement,
   AppNotification,
@@ -68,6 +77,52 @@ export interface SquadStanding {
   focusStartedAt: string | null
   focusEndsAt: string | null
   isFocusing: boolean
+}
+
+export interface SquadQuestContributor {
+  handle: string
+  amount: number
+  isMe: boolean
+}
+
+export interface SquadQuestItem {
+  id: string
+  slot: 0 | 1 | 2
+  title: string
+  description: string
+  metric: SquadQuestMetric
+  perMemberTarget: number
+  target: number
+  reward: number
+  progress: number
+  myContribution: number
+  claimed: boolean
+  contributors: SquadQuestContributor[]
+}
+
+export interface SquadQuestSweep {
+  id: string
+  completedCount: number
+  totalQuests: number
+  reward: number
+  canClaim: boolean
+  hasContributed: boolean
+  claimed: boolean
+}
+
+export interface SquadQuestsBoard {
+  weekStart: string
+  memberCount: number
+  scaleCount: number
+  quests: SquadQuestItem[]
+  sweep: SquadQuestSweep
+}
+
+export interface SquadQuestClaimResult {
+  claimed: boolean
+  awarded: number
+  totalXp: number
+  newLevel: number
 }
 
 export interface SquadNudge {
@@ -1091,6 +1146,162 @@ const local = {
       responded_at: new Date().toISOString(),
     })
   },
+
+  async quests(userId: string): Promise<SquadQuestsBoard> {
+    const me = await membershipOf(userId)
+    if (!me) throw new Error(SQUAD_QUEST_MESSAGES.notInSquad)
+
+    const squadMembers = await membersOf(me.squad_id)
+    const memberCount = squadMembers.length
+    const scaleCount = Math.max(3, memberCount)
+    const now = new Date()
+    const week = studyWeek(now)
+    const active = activeSquadQuests(now)
+
+    const [allSessions, allLedger] = await Promise.all([
+      table<StudySession>('study_sessions').list(),
+      table<XpLedgerEntry>('xp_ledger').list(),
+    ])
+
+    const startMs = week.start.getTime()
+    const endMs = week.end.getTime()
+
+    const contributionOf = (member: MemberRow, metric: SquadQuestMetric): number => {
+      const memberSessions = allSessions.filter((s) => {
+        if (s.user_id !== member.user_id) return false
+        const ms = Date.parse(s.started_at)
+        return ms >= startMs && ms < endMs
+      })
+      const memberLedger = allLedger.filter((l) => {
+        if (l.user_id !== member.user_id) return false
+        const ms = Date.parse(l.created_at)
+        return ms >= startMs && ms < endMs
+      })
+
+      const isSyntheticPeer =
+        member.user_id !== userId && memberSessions.length === 0 && memberLedger.length === 0
+
+      if (metric === 'focus_minutes') {
+        if (isSyntheticPeer) return Math.round((member.demo_weekly_xp ?? 0) * 0.45)
+        return memberSessions.reduce((sum, s) => sum + Math.max(0, s.minutes), 0)
+      }
+      if (metric === 'active_days') {
+        if (isSyntheticPeer) return Math.min(5, Math.max(0, member.demo_streak ?? 0))
+        const days = new Set<string>()
+        for (const l of memberLedger) {
+          if (
+            l.event === 'quest_claimed' ||
+            l.event === 'squad_quest_claimed' ||
+            l.event === 'badge_unlocked'
+          ) {
+            continue
+          }
+          days.add(toDateKey(new Date(l.created_at)))
+        }
+        for (const s of memberSessions) {
+          if (s.minutes > 0) days.add(toDateKey(new Date(s.started_at)))
+        }
+        return days.size
+      }
+      // weekly_xp
+      if (isSyntheticPeer) return member.demo_weekly_xp ?? 0
+      return memberLedger
+        .filter((l) => l.event !== 'quest_claimed' && l.event !== 'squad_quest_claimed')
+        .reduce((sum, l) => sum + l.amount, 0)
+    }
+
+    const myClaims = new Set(
+      allLedger
+        .filter((l) => l.user_id === userId && l.event === 'squad_quest_claimed' && l.source_id)
+        .map((l) => l.source_id!),
+    )
+
+    let completedCount = 0
+    let hasContributed = false
+
+    const quests: SquadQuestItem[] = active.map((def) => {
+      const target = scaleSquadQuestTarget(def.perMemberTarget, memberCount)
+      const contributors: SquadQuestContributor[] = squadMembers
+        .map((m) => ({
+          handle: m.handle,
+          amount: contributionOf(m, def.metric),
+          isMe: m.user_id === userId,
+        }))
+        .sort((a, b) => b.amount - a.amount || a.handle.toLowerCase().localeCompare(b.handle.toLowerCase()))
+
+      const progress = contributors.reduce((sum, c) => sum + c.amount, 0)
+      const myContribution = contributors.find((c) => c.isMe)?.amount ?? 0
+      if (progress >= target) completedCount += 1
+      if (myContribution > 0) hasContributed = true
+
+      return {
+        id: def.id,
+        slot: def.slot,
+        title: def.title,
+        description: def.description,
+        metric: def.metric,
+        perMemberTarget: def.perMemberTarget,
+        target,
+        reward: def.reward,
+        progress,
+        myContribution,
+        claimed: myClaims.has(`${week.key}:${def.id}`),
+        contributors,
+      }
+    })
+
+    const sweepClaimed = myClaims.has(`${week.key}:${SQUAD_SWEEP_QUEST_ID}`)
+
+    return {
+      weekStart: week.key,
+      memberCount,
+      scaleCount,
+      quests,
+      sweep: {
+        id: SQUAD_SWEEP_QUEST_ID,
+        completedCount,
+        totalQuests: quests.length,
+        reward: SQUAD_SWEEP_REWARD,
+        canClaim: completedCount >= quests.length && hasContributed && !sweepClaimed,
+        hasContributed,
+        claimed: sweepClaimed,
+      },
+    }
+  },
+
+  async claimQuest(userId: string, questId: string): Promise<SquadQuestClaimResult> {
+    const board = await local.quests(userId)
+    let reward = 0
+
+    if (questId === SQUAD_SWEEP_QUEST_ID) {
+      if (board.sweep.completedCount < board.sweep.totalQuests) {
+        throw new Error(SQUAD_QUEST_MESSAGES.sweepNotReady)
+      }
+      if (!board.sweep.hasContributed) {
+        throw new Error(SQUAD_QUEST_MESSAGES.mustContribute)
+      }
+      reward = SQUAD_SWEEP_REWARD
+    } else {
+      const quest = board.quests.find((q) => q.id === questId)
+      if (!quest) throw new Error(SQUAD_QUEST_MESSAGES.notThisWeek)
+      if (quest.progress < quest.target) throw new Error(SQUAD_QUEST_MESSAGES.notDoneYet)
+      if (quest.myContribution <= 0) throw new Error(SQUAD_QUEST_MESSAGES.mustContribute)
+      reward = quest.reward
+    }
+
+    const res = await awardXpLocally(
+      userId,
+      'squad_quest_claimed',
+      `${board.weekStart}:${questId}`,
+      reward,
+    )
+    return {
+      claimed: res.awarded > 0,
+      awarded: res.awarded,
+      totalXp: res.totalXp,
+      newLevel: res.level,
+    }
+  },
 }
 
 // ── Public service ──────────────────────────────────────────────────────────
@@ -1346,5 +1557,28 @@ export const squadService = {
   async cancelInvite(userId: string, inviteId: string): Promise<void> {
     if (!supabase) return local.cancelInvite(userId, inviteId)
     await call('cancel_squad_invite', { p_invite_id: inviteId })
+  },
+
+  async quests(userId: string): Promise<SquadQuestsBoard> {
+    if (!supabase) return local.quests(userId)
+    const [board] = await call<SquadQuestsBoard>('squad_quests')
+    if (!board) throw new Error(SQUAD_QUEST_MESSAGES.notInSquad)
+    return board
+  },
+
+  async claimQuest(userId: string, questId: string): Promise<SquadQuestClaimResult> {
+    if (!supabase) return local.claimQuest(userId, questId)
+    const [row] = await call<{
+      claimed: boolean
+      awarded: number
+      total_xp: number
+      new_level: number
+    }>('claim_squad_quest', { p_quest_id: questId })
+    return {
+      claimed: Boolean(row?.claimed),
+      awarded: row?.awarded ?? 0,
+      totalXp: row?.total_xp ?? 0,
+      newLevel: row?.new_level ?? 1,
+    }
   },
 }

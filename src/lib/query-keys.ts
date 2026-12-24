@@ -16,6 +16,7 @@ export const queryKeys = {
   squad: (userId: string) => ['squad', userId] as const,
   mySquad: (userId: string) => ['squad', userId, 'mine'] as const,
   squadBoard: (userId: string) => ['squad', userId, 'board'] as const,
+  squadQuests: (userId: string) => ['squad', userId, 'quests'] as const,
   squadActivity: (userId: string) => ['squad', userId, 'activity'] as const,
   squadInvitations: (userId: string) => ['squad', userId, 'invitations'] as const,
   publicProfile: (handle: string) => ['public-profile', handle.trim().toLowerCase()] as const,

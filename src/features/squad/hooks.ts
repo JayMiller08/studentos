@@ -42,6 +42,31 @@ export function useSquadActivity(inSquad: boolean) {
   })
 }
 
+export function useSquadQuests(inSquad: boolean) {
+  const { user } = useAuth()
+  const userId = user?.id
+  return useQuery({
+    queryKey: queryKeys.squadQuests(userId ?? ''),
+    queryFn: () => squadService.quests(userId!),
+    enabled: Boolean(userId) && inSquad,
+  })
+}
+
+export function useClaimSquadQuest() {
+  const { refreshProfile } = useAuth()
+  const syncBadges = useSyncBadges()
+  return useSquadMutation(
+    (userId, questId: string) => squadService.claimQuest(userId, questId),
+    (result) => {
+      if (result.claimed && result.awarded > 0) {
+        toast.success(`+${result.awarded} XP claimed from Squad Quests!`)
+        void refreshProfile()
+        void syncBadges(['social'])
+      }
+    },
+  )
+}
+
 /**
  * Shared mutation helper. Errors flow to the global `MutationCache.onError`
  * handler in `query-client.ts`, which translates database errors via

@@ -9,6 +9,7 @@ import {
   Loader2,
   LogOut,
   Mail,
+  Pencil,
   QrCode,
   RefreshCw,
   Send,
@@ -62,6 +63,7 @@ import { ProfileShareCard } from '@/features/squad/profile-share-card'
 import { QrCodeSvg } from '@/features/squad/qr-code-svg'
 import { QrScannerDialog } from '@/features/squad/qr-scanner-dialog'
 import { JoinSquadForm, StartSquadForm } from '@/features/squad/squad-forms'
+import { SquadQuestsCard } from '@/features/squad/squad-quests-card'
 import { SquadStandings } from '@/features/squad/squad-standings'
 import { useSquadChannel } from '@/features/squad/use-squad-presence'
 import { downloadBlob, renderQrCardPng, shareQrCardImage } from '@/lib/qr-card'
@@ -528,12 +530,18 @@ function SettingsCard({ squad, onUpdate }: { squad: MySquad; onUpdate: () => voi
   const rename = useRenameSquad()
   const leave = useLeaveSquad()
   const id = React.useId()
+  const [renameOpen, setRenameOpen] = React.useState(false)
   const [name, setName] = React.useState(squad.name)
   const [problem, setProblem] = React.useState<string | null>(null)
   const owner = squad.role === 'owner'
   const last = squad.memberCount === 1
 
-  React.useEffect(() => setName(squad.name), [squad.name])
+  React.useEffect(() => {
+    if (renameOpen) {
+      setName(squad.name)
+      setProblem(null)
+    }
+  }, [renameOpen, squad.name])
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -543,6 +551,7 @@ function SettingsCard({ squad, onUpdate }: { squad: MySquad; onUpdate: () => voi
       rename.mutate(name, {
         onSuccess: () => {
           toast.success('Squad renamed.')
+          setRenameOpen(false)
           onUpdate()
         },
         onError: (error) => setProblem(error instanceof Error ? error.message : 'Unable to rename squad.'),
@@ -554,27 +563,72 @@ function SettingsCard({ squad, onUpdate }: { squad: MySquad; onUpdate: () => voi
     <SectionCard icon={Settings2} title="Squad settings">
       <div className="space-y-4">
         {owner ? (
-          <form onSubmit={submit} noValidate className="space-y-1.5">
-            <Label htmlFor={`${id}-name`}>Squad name</Label>
-            <div className="flex gap-2">
-              <Input
-                id={`${id}-name`}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={SQUAD_NAME_LENGTH.max}
-                autoComplete="off"
-              />
-              <Button type="submit" variant="outline" disabled={rename.isPending || name.trim() === squad.name}>
-                Save
-              </Button>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+            <div className="min-w-0">
+              <p className="text-muted-foreground text-xs font-medium">Squad name</p>
+              <p className="truncate text-sm font-semibold">{squad.name}</p>
             </div>
-            {problem ? (
-              <p role="alert" className="text-destructive text-sm">
-                {problem}
-              </p>
-            ) : null}
-          </form>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setRenameOpen(true)}
+            >
+              <Pencil className="size-3.5" /> Rename squad
+            </Button>
+          </div>
         ) : null}
+
+        <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Rename squad</DialogTitle>
+              <DialogDescription>
+                Choose a new name for your squad ({SQUAD_NAME_LENGTH.min} to {SQUAD_NAME_LENGTH.max}{' '}
+                characters).
+              </DialogDescription>
+            </DialogHeader>
+            <form onSubmit={submit} noValidate className="space-y-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor={`${id}-name`}>New squad name</Label>
+                  <span className="text-muted-foreground text-xs tabular-nums">
+                    {name.trim().length}/{SQUAD_NAME_LENGTH.max}
+                  </span>
+                </div>
+                <Input
+                  id={`${id}-name`}
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value)
+                    if (problem) setProblem(null)
+                  }}
+                  maxLength={SQUAD_NAME_LENGTH.max}
+                  autoFocus
+                  autoComplete="off"
+                />
+                {problem ? (
+                  <p role="alert" className="text-destructive text-sm">
+                    {problem}
+                  </p>
+                ) : null}
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setRenameOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={rename.isPending || name.trim() === squad.name}
+                >
+                  {rename.isPending ? <Loader2 className="animate-spin" /> : null}
+                  Save name
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
         <ConfirmDialog
           trigger={
             <Button variant="outline" className="text-destructive" disabled={leave.isPending}>
@@ -756,6 +810,7 @@ function InSquad({
               />
             )}
           </SectionCard>
+          <SquadQuestsCard inSquad onQuestClaimed={broadcastUpdate} />
           <ActivityFeedCard inSquad />
         </div>
         <div className="space-y-4 lg:col-span-2">
