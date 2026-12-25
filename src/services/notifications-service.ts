@@ -1,4 +1,5 @@
 import { parseISO } from 'date-fns'
+import { isWebPushConfigured } from '@/lib/env'
 import { effectiveStreak } from '@/lib/streak'
 import { supabase } from '@/lib/supabase'
 import { toDateKey, todayKey } from '@/lib/utils'
@@ -154,6 +155,7 @@ export const notificationsService = {
 
     if (
       fresh.length > 0 &&
+      !isWebPushConfigured &&
       context.prefs.push_enabled &&
       typeof Notification !== 'undefined' &&
       Notification.permission === 'granted'

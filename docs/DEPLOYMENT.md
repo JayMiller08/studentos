@@ -168,6 +168,9 @@ get a profile row from the `handle_new_user` trigger (name comes from Google's
 ## 3. Secrets & edge functions
 
 ```bash
+# Generate a VAPID keypair + PUSH_WEBHOOK_SECRET for Web Push:
+node scripts/generate-vapid-keys.mjs
+
 npx supabase secrets set \
   GEMINI_API_KEY=AIza… \
   GEMINI_MODEL=gemini-2.5-flash \
@@ -175,20 +178,34 @@ npx supabase secrets set \
   PAYSTACK_SECRET_KEY=sk_live_… \
   PAYSTACK_PLAN_PRO_MONTHLY=PLN_… \
   PAYSTACK_PLAN_ELITE_MONTHLY=PLN_… \
-  CRON_SECRET=$(openssl rand -hex 16)
+  CRON_SECRET=$(openssl rand -hex 16) \
+  VAPID_PUBLIC_KEY=<public-key> \
+  VAPID_PRIVATE_KEY=<private-key> \
+  VAPID_SUBJECT=mailto:support@studentos.co.za \
+  PUSH_WEBHOOK_SECRET=<webhook-secret>
 
 # All of them at once:
 npm run functions:deploy
 
 # …or individually:
-npx supabase functions deploy ai-plan            # JWT-verified (Pro-gated)
-npx supabase functions deploy quiz-generate      # JWT-verified (all plans, monthly allowance)
-npx supabase functions deploy quiz-grade         # JWT-verified (all plans)
-npx supabase functions deploy resource-outline   # JWT-verified (all plans, 20 a day)
-npx supabase functions deploy paystack           # JWT-verified
-npx supabase functions deploy paystack-webhook --no-verify-jwt
 npx supabase functions deploy send-reminders --no-verify-jwt
+npx supabase functions deploy send-push --no-verify-jwt
 ```
+
+### Web Push Database Webhook
+
+To push every new notification (habit/streak reminders, squad nudges, squad invites, and profile kudos) to subscribed devices:
+
+1. In Supabase Dashboard → **Database → Webhooks → Create a new hook**:
+   - **Name**: `notifications_push_delivery`
+   - **Table**: `public.notifications`
+   - **Events**: `Insert`
+   - **Type**: `Supabase Edge Functions` → select `send-push` (Method: `POST`)
+   - **HTTP Headers**:
+     - `Content-Type`: `application/json`
+     - `x-push-secret`: the same `PUSH_WEBHOOK_SECRET` set in Edge Function secrets
+2. Set `VITE_VAPID_PUBLIC_KEY` (same value as `VAPID_PUBLIC_KEY`) in `.env` / Vercel environment variables.
+3. Open **Settings → Notifications**, toggle **Push notifications** on, and click **Send test notification**.
 
 `supabase/config.toml` declares the daily cron schedule for `send-reminders`.
 

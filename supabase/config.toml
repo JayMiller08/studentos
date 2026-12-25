@@ -7,3 +7,8 @@ project_id = "studentos"
 # Server-only cron function verified via constant-time `x-cron-secret`.
 # Scheduled via `.github/workflows/reminders-cron.yml` (or pg_cron + pg_net).
 verify_jwt = false
+
+[functions.send-push]
+# Handles Database Webhooks via constant-time `x-push-secret` and verifies
+# Supabase JWTs explicitly for browser test pushes.
+verify_jwt = false
