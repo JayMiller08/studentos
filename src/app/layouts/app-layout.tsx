@@ -10,7 +10,7 @@ import { Logo } from '@/components/logo'
 import { LevelChip } from '@/components/ui/level-chip'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { NotificationsBell } from '@/features/notifications/notifications-bell'
-import { useReminderGeneration } from '@/features/notifications/hooks'
+import { usePushSubscriptionSync, useReminderGeneration } from '@/features/notifications/hooks'
 import { InstallBanner } from '@/features/pwa/install-banner'
 import { ProductTour } from '@/features/tour/product-tour'
 import { TourButton } from '@/features/tour/tour-button'
@@ -288,8 +288,10 @@ function MobileBottomNav() {
 
 export function AppLayout() {
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false)
-  // Synthesizes today's assignment/exam reminders once per session.
+  // Synthesizes today's habit & streak-at-risk reminders once per session.
   useReminderGeneration()
+  // Keeps this device's Web Push subscription synced when permission is granted.
+  usePushSubscriptionSync()
 
   return (
     <TourProvider>

@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Bell, Check, Compass, Languages, Loader2, Monitor, Moon, Palette, Sun, Target, UserRound } from 'lucide-react'
+import { Bell, Check, Compass, Languages, Loader2, Monitor, Moon, Palette, Send, Sun, Target, UserRound } from 'lucide-react'
 import * as React from 'react'
 import { useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
@@ -37,11 +37,17 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTour } from '@/features/tour/tour-provider'
+import { isWebPushConfigured } from '@/lib/env'
 import { GOAL_OPTIONS, MAX_GOALS } from '@/lib/goals'
 import { buildProfileLink } from '@/lib/squad-invites'
 import { HANDLE_PATTERN, SQUAD_MESSAGES } from '@/lib/squads'
 import { cn } from '@/lib/utils'
 import { profileService } from '@/services/profile-service'
+import {
+  getNotificationPermission,
+  getPushSupportState,
+  pushService,
+} from '@/services/push-service'
 import { squadService } from '@/services/squad-service'
 import type { NotificationPrefs } from '@/types/models'
 
@@ -365,6 +371,10 @@ function AppearanceTab() {
 function NotificationsTab() {
   const { user, profile, updateProfile } = useAuth()
   const prefs = profile?.notification_prefs
+  const supportState = React.useMemo(getPushSupportState, [])
+  const [permission, setPermission] = React.useState(getNotificationPermission)
+  const [pushBusy, setPushBusy] = React.useState(false)
+  const [testingPush, setTestingPush] = React.useState(false)
 
   async function togglePref(key: keyof NotificationPrefs, value: boolean) {
     if (!prefs) return
@@ -379,21 +389,77 @@ function NotificationsTab() {
   }
 
   async function togglePush(enabled: boolean) {
-    if (!prefs) return
+    if (!prefs || pushBusy) return
+    setPushBusy(true)
     try {
-      if (enabled && typeof Notification !== 'undefined') {
-        const permission = await Notification.requestPermission()
-        if (permission !== 'granted') {
-          toast.error('Browser notifications were blocked — enable them in your browser settings.')
-          return
+      if (enabled) {
+        if (isWebPushConfigured) {
+          await pushService.subscribeCurrentDevice()
+          setPermission(getNotificationPermission())
+        } else if (typeof Notification !== 'undefined') {
+          const result = await Notification.requestPermission()
+          setPermission(result)
+          if (result !== 'granted') {
+            toast.error('Browser notifications were blocked — enable them in your browser settings.')
+            return
+          }
         }
+        await updateProfile({ notification_prefs: { ...prefs, push_enabled: true } })
+        toast.success(
+          isWebPushConfigured
+            ? 'Push notifications enabled on this device'
+            : 'Browser notifications enabled',
+        )
+      } else {
+        if (isWebPushConfigured) {
+          await pushService.unsubscribeCurrentDevice()
+        }
+        await updateProfile({ notification_prefs: { ...prefs, push_enabled: false } })
+        toast.success('Push notifications turned off')
       }
-      await updateProfile({ notification_prefs: { ...prefs, push_enabled: enabled } })
-      if (enabled) toast.success('Browser notifications enabled')
     } catch (error) {
+      setPermission(getNotificationPermission())
       toast.error(error instanceof Error ? error.message : 'Unable to update notification setting')
+    } finally {
+      setPushBusy(false)
     }
   }
+
+  async function sendTestNotification() {
+    if (testingPush) return
+    setTestingPush(true)
+    try {
+      // Ensure this device has an active subscription before sending the test.
+      await pushService.subscribeCurrentDevice()
+      const res = await pushService.sendTestPush()
+      if (res.sent > 0) {
+        toast.success('Test notification sent — check your system notifications')
+      } else {
+        toast.error('No devices accepted the test notification. Try toggling push off and back on.')
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to send test notification')
+    } finally {
+      setTestingPush(false)
+    }
+  }
+
+  const pushSwitchDisabled =
+    pushBusy ||
+    (isWebPushConfigured && supportState !== 'supported')
+
+  const pushHelperMessage = React.useMemo(() => {
+    if (isWebPushConfigured && supportState === 'ios-install-required') {
+      return 'On iPhone and iPad, tap Share → Add to Home Screen, then open StudentOS from your Home Screen to enable push notifications.'
+    }
+    if (isWebPushConfigured && supportState === 'unsupported') {
+      return 'This browser does not support Web Push notifications.'
+    }
+    if (permission === 'denied') {
+      return 'Notifications are currently blocked in your browser settings for this site.'
+    }
+    return null
+  }, [supportState, permission])
 
   return (
     <Card>
@@ -404,18 +470,44 @@ function NotificationsTab() {
         <CardDescription>Choose what StudentOS reminds you about and what your squad sees</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <Label htmlFor="pref-push">Browser notifications</Label>
-            <p className="text-muted-foreground mt-0.5 text-sm">
-              Show reminders on this device while StudentOS is open
-            </p>
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <Label htmlFor="pref-push">
+                {isWebPushConfigured ? 'Push notifications' : 'Browser notifications'}
+              </Label>
+              <p className="text-muted-foreground mt-0.5 text-sm">
+                {isWebPushConfigured
+                  ? 'Receive reminders, squad nudges, and kudos on this device — even when StudentOS is closed'
+                  : 'Show reminders on this device while StudentOS is open'}
+              </p>
+            </div>
+            <Switch
+              id="pref-push"
+              checked={prefs?.push_enabled ?? false}
+              disabled={pushSwitchDisabled}
+              onCheckedChange={(checked) => void togglePush(checked)}
+            />
           </div>
-          <Switch
-            id="pref-push"
-            checked={prefs?.push_enabled ?? false}
-            onCheckedChange={(checked) => void togglePush(checked)}
-          />
+          {pushHelperMessage ? (
+            <p className="text-muted-foreground text-xs" role="status">
+              {pushHelperMessage}
+            </p>
+          ) : null}
+          {isWebPushConfigured && prefs?.push_enabled && supportState === 'supported' && permission !== 'denied' ? (
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={testingPush}
+                onClick={() => void sendTestNotification()}
+              >
+                {testingPush ? <Loader2 className="animate-spin" /> : <Send />}
+                Send test notification
+              </Button>
+            </div>
+          ) : null}
         </div>
         {NOTIFICATION_OPTIONS.map((option) => (
           <div key={option.key} className="flex items-center justify-between gap-4">
