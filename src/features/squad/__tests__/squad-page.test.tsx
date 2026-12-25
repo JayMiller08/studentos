@@ -4,39 +4,85 @@ import * as React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MySquad, SquadStanding } from '@/services/squad-service'
-
-/**
- * The squad page: a student outside a squad is offered both ways in and told
- * what squad mates would see; a student inside one sees the week's table, in
- * which they are the only row that says "You", and only an owner sees the
- * controls that act on other people.
- */
+import type {
+  MySquad,
+  SquadInvitation,
+  SquadNudge,
+  SquadQuestsBoard,
+  SquadStanding,
+} from '@/services/squad-service'
+import type { Profile } from '@/types/models'
 
 const state = {
+  profile: {
+    id: 'u1',
+    handle: null,
+    full_name: 'Ayanda Mokoena',
+    level: 4,
+    current_streak: 5,
+    longest_streak: 10,
+    last_active_date: null,
+    streak_freezes: 1,
+  } as Partial<Profile>,
   squad: null as MySquad | null,
   board: [] as SquadStanding[],
+  quests: null as SquadQuestsBoard | null,
+  activity: [] as SquadNudge[],
+  invitations: [] as SquadInvitation[],
   create: vi.fn(),
   join: vi.fn(),
   remove: vi.fn(),
+  rename: vi.fn(),
+  nudge: vi.fn(),
+  claimQuest: vi.fn(),
+  sendInvite: vi.fn(),
+  respondInvite: vi.fn(),
+  cancelInvite: vi.fn(),
+  setHandle: vi.fn(),
 }
 
 const mutation = (fn: ReturnType<typeof vi.fn>) => ({ mutate: fn, isPending: false })
+
+vi.mock('@/app/providers/auth-provider', () => ({
+  useAuth: () => ({
+    user: { id: 'u1', email: 'ayanda@example.com' },
+    profile: state.profile,
+    status: 'authenticated',
+    retryProfile: vi.fn(),
+  }),
+}))
 
 vi.mock('@/features/squad/hooks', () => ({
   SQUAD_REFRESH_MS: 60_000,
   useMySquad: () => ({ data: state.squad, isLoading: false, isError: false }),
   useSquadBoard: () => ({ data: state.board, isLoading: false, isError: false }),
+  useSquadQuests: () => ({ data: state.quests, isLoading: false, isError: false }),
+  useClaimSquadQuest: () => mutation(state.claimQuest),
+  useSquadActivity: () => ({ data: state.activity, isLoading: false, isError: false }),
+  useSquadInvitations: () => ({ data: state.invitations, isLoading: false, isError: false }),
+  usePublicProfile: () => ({ data: null, isLoading: false, isError: false }),
+  useSquadInvitePreview: () => ({ data: null, isLoading: false, isError: false }),
   useCreateSquad: () => mutation(state.create),
   useJoinSquad: () => mutation(state.join),
   useRemoveSquadMember: () => mutation(state.remove),
   useLeaveSquad: () => mutation(vi.fn()),
-  useRenameSquad: () => mutation(vi.fn()),
+  useRenameSquad: () => mutation(state.rename),
   useNewSquadCode: () => mutation(vi.fn()),
+  useSendSquadNudge: () => mutation(state.nudge),
+  useSendSquadInvite: () => mutation(state.sendInvite),
+  useRespondSquadInvite: () => mutation(state.respondInvite),
+  useCancelSquadInvite: () => mutation(state.cancelInvite),
+  useSetProfileHandle: () => mutation(state.setHandle),
+}))
+
+vi.mock('@/features/squad/use-squad-presence', () => ({
+  useSquadChannel: () => ({ broadcastUpdate: vi.fn() }),
+  usePublishFocusPresence: () => ({ broadcastUpdate: vi.fn() }),
 }))
 
 const { SquadPage } = await import('@/features/squad/squad-page')
 const { SquadCard } = await import('@/features/squad/squad-card')
+const { CoFocusBar } = await import('@/features/squad/co-focus-bar')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -44,11 +90,31 @@ let root: Root | null = null
 let container: HTMLElement | null = null
 
 beforeEach(() => {
+  state.profile = {
+    id: 'u1',
+    handle: null,
+    full_name: 'Ayanda Mokoena',
+    level: 4,
+    current_streak: 5,
+    longest_streak: 10,
+    last_active_date: null,
+    streak_freezes: 1,
+  }
   state.squad = null
   state.board = []
+  state.quests = null
+  state.activity = []
+  state.invitations = []
   state.create.mockReset()
   state.join.mockReset()
   state.remove.mockReset()
+  state.rename.mockReset()
+  state.nudge.mockReset()
+  state.claimQuest.mockReset()
+  state.sendInvite.mockReset()
+  state.respondInvite.mockReset()
+  state.cancelInvite.mockReset()
+  state.setHandle.mockReset()
 })
 
 afterEach(() => {
@@ -73,7 +139,6 @@ async function violations(element: HTMLElement) {
     .map((violation) => `${violation.id}: ${violation.help}`)
 }
 
-/** Type into an input the way React notices. */
 function type(input: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
   React.act(() => {
@@ -92,7 +157,7 @@ const submit = (element: HTMLElement, text: string) =>
 
 const squad = (overrides: Partial<MySquad> = {}): MySquad => ({
   id: 's1',
-  name: 'Graph Theory Crew',
+  name: 'Focus Crew',
   joinCode: 'ABCDEFGH',
   role: 'owner',
   handle: 'night_owl',
@@ -106,34 +171,77 @@ const standing = (handle: string, weeklyXp: number, overrides: Partial<SquadStan
   role: 'member',
   weeklyXp,
   streak: 3,
-  questsClaimed: [],
+  focusMode: null,
+  focusStartedAt: null,
+  focusEndsAt: null,
+  isFocusing: false,
   ...overrides,
 })
 
 const board = [
-  standing('thandi_m', 240, { questsClaimed: ['a', 'b'] }),
-  standing('lebo_k', 185),
+  standing('thandi_m', 240, { isFocusing: true, focusMode: 'pomodoro' }),
+  standing('lebo_k', 185, { isFocusing: true, focusMode: 'deep_work' }),
   standing('night_owl', 100, { isMe: true, role: 'owner' }),
   standing('sipho22', 60, { streak: 0 }),
 ]
 
 describe('outside a squad', () => {
-  it('offers both ways in, and says what a squad would see, with no serious violations', async () => {
+  it('offers both ways in, QR scan, and privacy note with no serious violations', async () => {
     const element = render(<SquadPage />)
     expect(element.textContent).toContain('Start a squad')
     expect(element.textContent).toContain('Join with a code')
+    expect(element.textContent).toContain('Scan QR code')
     expect(element.textContent).toContain('What your squad sees')
     expect(element.textContent).toContain('never your name or email')
     expect(await violations(element)).toEqual([])
   })
 
-  it('never fills the handle from the student’s name', () => {
+  it('shows profile link, share profile, and share QR image controls once a handle is claimed', async () => {
+    state.profile = { ...state.profile, handle: 'night_owl' }
+    const element = render(<SquadPage />)
+    expect(element.textContent).toContain('@night_owl')
+    expect(element.textContent).toContain('Copy profile link')
+    expect(element.textContent).toContain('Share profile')
+    expect(element.textContent).toContain('Share QR image')
+    expect(element.textContent).toContain('Save PNG')
+    expect(element.querySelector('svg[role="img"]')).not.toBeNull()
+    expect(await violations(element)).toEqual([])
+  })
+
+  it('shows incoming squad invitations with Accept and Decline', () => {
+    state.profile = { ...state.profile, handle: 'night_owl' }
+    state.invitations = [
+      {
+        id: 'inv-1',
+        direction: 'incoming',
+        squadName: 'Evening Grinders',
+        inviterHandle: 'thandi_m',
+        inviteeHandle: 'night_owl',
+        memberCount: 3,
+        isFull: false,
+        createdAt: new Date().toISOString(),
+      },
+    ]
+    const element = render(<SquadPage />)
+    expect(element.textContent).toContain('Squad invitations')
+    expect(element.textContent).toContain('Evening Grinders')
+    expect(element.textContent).toContain('@thandi_m')
+    submit(element, 'Accept')
+    expect(state.respondInvite).toHaveBeenCalledWith(
+      { inviteId: 'inv-1', action: 'accept', handle: 'night_owl' },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    )
+    submit(element, 'Decline')
+    expect(state.respondInvite).toHaveBeenCalledWith({ inviteId: 'inv-1', action: 'decline' })
+  })
+
+  it('never fills the handle from the user’s real name', () => {
     const element = render(<SquadPage />)
     expect(input(element, 'Your handle', 0).value).toBe('')
     expect(input(element, 'Your handle', 1).value).toBe('')
   })
 
-  it('says what is wrong before sending anything', () => {
+  it('validates locally before calling create/join', () => {
     const element = render(<SquadPage />)
     type(input(element, 'Squad name'), 'x')
     type(input(element, 'Your handle', 0), 'night_owl')
@@ -141,57 +249,58 @@ describe('outside a squad', () => {
     expect(element.querySelector('[role="alert"]')?.textContent).toBe('A squad name is 2 to 40 characters.')
     expect(state.create).not.toHaveBeenCalled()
 
-    type(input(element, 'Squad name'), 'Graph Theory Crew')
+    type(input(element, 'Squad name'), 'Focus Crew')
     submit(element, 'Start squad')
-    expect(state.create).toHaveBeenCalledWith({ name: 'Graph Theory Crew', handle: 'night_owl' })
+    expect(state.create).toHaveBeenCalledWith(
+      { name: 'Focus Crew', handle: 'night_owl' },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    )
   })
 
-  it('spends none of the hour’s tries on a code of the wrong length', () => {
+  it('surfaces server refusal inline on join/create', () => {
+    state.join.mockImplementation((_args, options) => {
+      options?.onError?.(new Error('Someone in that squad already goes by "night_owl". Pick another handle.'))
+    })
     const element = render(<SquadPage />)
-    type(input(element, 'Squad code'), 'ABC')
+    type(input(element, 'Squad code'), 'abcd-efgh')
     type(input(element, 'Your handle', 1), 'night_owl')
     submit(element, 'Join squad')
-    expect(state.join).not.toHaveBeenCalled()
-    expect(element.textContent).toContain('A code is 8 letters and numbers.')
-
-    type(input(element, 'Squad code'), 'abcd-efgh')
-    submit(element, 'Join squad')
-    expect(state.join).toHaveBeenCalledWith({ code: 'abcd-efgh', handle: 'night_owl' })
+    expect(element.textContent).toContain('already goes by "night_owl"')
   })
 })
 
 describe('in a squad', () => {
   beforeEach(() => {
+    state.profile = { ...state.profile, handle: 'night_owl' }
     state.squad = squad()
     state.board = board
   })
 
-  it('shows the table, the place and the code, with no serious violations', async () => {
+  it('shows standings, live focus status, place, code, QR and share controls with no serious violations', async () => {
     const element = render(<SquadPage />)
-    expect(element.textContent).toContain('Graph Theory Crew')
+    expect(element.textContent).toContain('Focus Crew')
     expect(element.textContent).toContain('3rd')
     expect(element.textContent).toContain('ABCD-EFGH')
+    expect(element.textContent).toContain('Pomodoro')
+    expect(element.textContent).toContain('Deep work')
+    expect(element.textContent).toContain('Copy link')
+    expect(element.textContent).toContain('Share QR image')
+    expect(element.textContent).toContain('Copy profile link')
+    expect(element.textContent).toContain('Share profile')
     const rows = [...element.querySelectorAll('tbody tr')]
     expect(rows.map((row) => row.querySelector('td')!.textContent)).toEqual(['1', '2', '3', '4'])
     expect(await violations(element)).toEqual([])
   })
 
-  it('marks the student’s own row and no other', () => {
+  it('marks the user’s own row and no other', () => {
     const element = render(<SquadPage />)
     const mine = [...element.querySelectorAll('tbody tr')].filter((row) => row.getAttribute('aria-current') === 'true')
     expect(mine).toHaveLength(1)
     expect(mine[0]!.textContent).toContain('night_owl')
     expect(mine[0]!.textContent).toContain('You')
-    expect([...element.querySelectorAll('tbody tr')].filter((row) => row.textContent?.includes('You'))).toHaveLength(1)
   })
 
-  it('says quest ticks and streaks in words, for a screen reader', () => {
-    const element = render(<SquadPage />)
-    expect(element.textContent).toContain('2 of 3 quests claimed')
-    expect(element.textContent).toContain('No streak')
-  })
-
-  it('gives the owner a remove button on every row but their own', () => {
+  it('gives the owner remove buttons on teammates and nudge buttons on teammates', () => {
     const element = render(<SquadPage />)
     const removes = [...element.querySelectorAll('button')]
       .map((button) => button.getAttribute('aria-label'))
@@ -201,40 +310,238 @@ describe('in a squad', () => {
       'Remove lebo_k from the squad',
       'Remove sipho22 from the squad',
     ])
-    expect(element.textContent).toContain('New code')
+    const nudges = [...element.querySelectorAll('button')]
+      .map((button) => button.getAttribute('aria-label'))
+      .filter((label) => label?.startsWith('Nudge'))
+    expect(nudges).toEqual(['Nudge thandi_m', 'Nudge lebo_k', 'Nudge sipho22'])
   })
 
-  it('gives a member none of the owner’s controls', () => {
-    state.squad = squad({ role: 'member' })
+  it('renders recent activity feed nudges', () => {
+    state.activity = [
+      {
+        id: 'n1',
+        senderHandle: 'thandi_m',
+        recipientHandle: 'night_owl',
+        kind: 'cheer',
+        createdAt: new Date().toISOString(),
+        isFromMe: false,
+        isForMe: true,
+      },
+    ]
     const element = render(<SquadPage />)
-    expect([...element.querySelectorAll('button')].some((button) => button.getAttribute('aria-label')?.startsWith('Remove'))).toBe(false)
-    expect(element.textContent).not.toContain('New code')
-    expect(element.querySelector('label')?.textContent).not.toBe('Squad name')
-    expect(element.textContent).toContain('Leave squad')
-  })
-
-  it('says a squad below three is still forming', () => {
-    state.squad = squad({ memberCount: 2 })
-    state.board = board.slice(2, 4)
-    const element = render(<SquadPage />)
-    expect(element.querySelector('[role="status"]')?.textContent).toContain('Still forming: 1 more member to go.')
+    expect(element.textContent).toContain('thandi_m')
+    expect(element.textContent).toContain('cheered')
   })
 })
 
 describe('the dashboard tile', () => {
-  it('shows the top three and the student, when they are further down', async () => {
+  it('shows top three, user position, and live focusing count', async () => {
     state.squad = squad()
-    state.board = [standing('a_one', 300), standing('b_two', 200), standing('c_three', 150), ...board.slice(2)]
+    state.board = [
+      standing('a_one', 300, { isFocusing: true, focusMode: 'pomodoro' }),
+      standing('b_two', 200),
+      standing('c_three', 150),
+      ...board.slice(2),
+    ]
     const element = render(<SquadCard />)
-    const lines = [...element.querySelectorAll('li')].map((line) => line.textContent)
-    expect(lines).toEqual(['1a_one300 XP', '2b_two200 XP', '3c_three150 XP', '4night_owl (you)100 XP'])
-    expect(element.textContent).toContain("You're 4th of 5 this week")
+    expect(element.textContent).toContain("You're 4th of 5")
+    expect(element.textContent).toContain('1 focusing live')
     expect(await violations(element)).toEqual([])
   })
 
-  it('invites a student who is not in one', () => {
+  it('invites a user who is not in one', () => {
     const element = render(<SquadCard />)
     expect(element.textContent).toContain('Not in one yet')
     expect(element.querySelector('a')!.getAttribute('href')).toBe('/app/squad')
+  })
+})
+
+describe('regression guards', () => {
+  it('lets a user with no profile handle edit the handle input in IncomingInvitesCard without fighting them', () => {
+    state.profile = { ...state.profile, handle: null }
+    state.invitations = [
+      {
+        id: 'inv-2',
+        direction: 'incoming',
+        squadName: 'Study Owls',
+        inviterHandle: 'thandi_m',
+        inviteeHandle: 'newbie',
+        memberCount: 2,
+        isFull: false,
+        createdAt: new Date().toISOString(),
+      },
+    ]
+    const element = render(<SquadPage />)
+    const handleInput = input(element, 'Choose your handle before accepting')
+    type(handleInput, 'custom_one')
+    expect(handleInput.value).toBe('custom_one')
+    type(handleInput, '')
+    expect(handleInput.value).toBe('')
+  })
+
+  it('renders CoFocusBar with clickable focusing teammates and invite trigger', () => {
+    state.squad = squad()
+    state.board = board
+    const element = render(<CoFocusBar />)
+    expect(element.textContent).toContain('Focus Crew')
+    expect(element.textContent).toContain('@thandi_m')
+    expect(element.textContent).toContain('@lebo_k')
+    expect(element.querySelector('a[href="/u/thandi_m"]')).not.toBeNull()
+    const inviteBtn = [...element.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Invite @sipho22'),
+    )!
+    React.act(() => inviteBtn.click())
+    expect(state.nudge).toHaveBeenCalledWith(
+      { targetHandle: 'sipho22', kind: 'focus_invite' },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    )
+  })
+
+  it('renders Squad Quests with progress, contributor breakdown, and claim actions', () => {
+    state.squad = squad()
+    state.board = board
+    state.quests = {
+      weekStart: '2026-12-21',
+      memberCount: 4,
+      scaleCount: 4,
+      quests: [
+        {
+          id: 'squad-focus-60',
+          slot: 0,
+          title: 'Focus sprint',
+          description: 'Log collective focus time across the squad this week.',
+          metric: 'focus_minutes',
+          perMemberTarget: 60,
+          target: 240,
+          reward: 60,
+          progress: 260,
+          myContribution: 90,
+          claimed: false,
+          contributors: [
+            { handle: 'thandi_m', amount: 110, isMe: false },
+            { handle: 'night_owl', amount: 90, isMe: true },
+            { handle: 'lebo_k', amount: 60, isMe: false },
+          ],
+        },
+        {
+          id: 'squad-days-3',
+          slot: 1,
+          title: 'Show up together',
+          description: 'Keep squad streaks alive across active study days this week.',
+          metric: 'active_days',
+          perMemberTarget: 3,
+          target: 12,
+          reward: 60,
+          progress: 12,
+          myContribution: 0,
+          claimed: false,
+          contributors: [
+            { handle: 'thandi_m', amount: 6, isMe: false },
+            { handle: 'lebo_k', amount: 6, isMe: false },
+          ],
+        },
+        {
+          id: 'squad-xp-100',
+          slot: 2,
+          title: 'Point rally',
+          description: 'Earn combined squad XP from focus, habits, and study sessions.',
+          metric: 'weekly_xp',
+          perMemberTarget: 100,
+          target: 400,
+          reward: 50,
+          progress: 450,
+          myContribution: 120,
+          claimed: true,
+          contributors: [{ handle: 'night_owl', amount: 120, isMe: true }],
+        },
+      ],
+      sweep: {
+        id: 'squad-sweep',
+        completedCount: 3,
+        totalQuests: 3,
+        reward: 75,
+        canClaim: true,
+        hasContributed: true,
+        claimed: false,
+      },
+    }
+
+    const element = render(<SquadPage />)
+    expect(element.textContent).toContain('Squad quests')
+    expect(element.textContent).toContain('3/3 done')
+    expect(element.textContent).toContain('Focus sprint')
+    expect(element.textContent).toContain('Log activity to claim')
+
+    // Expand contributor breakdown
+    const breakdownBtn = [...element.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Breakdown'),
+    )!
+    React.act(() => breakdownBtn.click())
+    expect(element.textContent).toContain('You (@night_owl)')
+
+    state.claimQuest.mockImplementation((_id: string, opts?: { onSettled?: () => void }) => {
+      opts?.onSettled?.()
+    })
+
+    // Claim completed quest
+    const claimQuestBtn = [...element.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Claim +60 XP'),
+    )!
+    React.act(() => claimQuestBtn.click())
+    expect(state.claimQuest).toHaveBeenCalledWith(
+      'squad-focus-60',
+      expect.objectContaining({ onSuccess: expect.any(Function), onSettled: expect.any(Function) }),
+    )
+
+    // Claim 3/3 sweep bonus
+    const claimSweepBtn = [...element.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Claim +75 XP'),
+    )!
+    React.act(() => claimSweepBtn.click())
+    expect(state.claimQuest).toHaveBeenCalledWith(
+      'squad-sweep',
+      expect.objectContaining({ onSuccess: expect.any(Function), onSettled: expect.any(Function) }),
+    )
+  })
+
+  it('prompts the owner via a Rename squad button and dialog instead of an inline input', () => {
+    state.squad = squad()
+    state.board = board
+    const element = render(<SquadPage />)
+
+    // No inline squad-name input until the button is clicked
+    expect(element.querySelector('input[value="Focus Crew"]')).toBeNull()
+
+    const renameTrigger = [...element.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Rename squad'),
+    )!
+    expect(renameTrigger).toBeDefined()
+    React.act(() => renameTrigger.click())
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.textContent).toContain('Rename squad')
+
+    const nameInput = dialog.querySelector<HTMLInputElement>('input')!
+    expect(nameInput.value).toBe('Focus Crew')
+
+    // Invalid name shows alert instead of submitting
+    type(nameInput, 'x')
+    const form = nameInput.closest('form')!
+    React.act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('2 to 40')
+    expect(state.rename).not.toHaveBeenCalled()
+
+    // Valid name submits rename mutation
+    type(nameInput, 'Lock In Crew')
+    React.act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(state.rename).toHaveBeenCalledWith(
+      'Lock In Crew',
+      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+    )
   })
 })

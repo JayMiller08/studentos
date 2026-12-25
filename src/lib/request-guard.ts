@@ -94,7 +94,7 @@ export class RequestGuard {
   private retryAt: number | null = null
   /** Set while a half-open probe is out, so only one request tests the water. */
   private probing = false
-  private readonly queue: Array<() => void> = []
+  private readonly queue: Array<{ start: () => void; reject: (error: Error) => void }> = []
   private readonly listeners = new Set<(status: GuardStatus) => void>()
 
   constructor(options: GuardOptions = {}) {
@@ -165,10 +165,13 @@ export class RequestGuard {
       this.emit()
       return Promise.resolve()
     }
-    return new Promise<void>((resolve) => {
-      this.queue.push(() => {
-        this.inFlight += 1
-        resolve()
+    return new Promise<void>((resolve, reject) => {
+      this.queue.push({
+        start: () => {
+          this.inFlight += 1
+          resolve()
+        },
+        reject,
       })
       this.emit()
     })
@@ -176,8 +179,19 @@ export class RequestGuard {
 
   private release(): void {
     this.inFlight -= 1
-    this.queue.shift()?.()
+    if (this.state === 'open') {
+      this.rejectQueued()
+    } else {
+      this.queue.shift()?.start()
+    }
     this.emit()
+  }
+
+  private rejectQueued(): void {
+    const retryAt = this.retryAt ?? this.now()
+    while (this.queue.length > 0) {
+      this.queue.shift()?.reject(new CircuitOpenError(retryAt))
+    }
   }
 
   private onSuccess(): void {
@@ -191,15 +205,22 @@ export class RequestGuard {
 
   private onFailure(error: unknown): void {
     this.probing = false
-    if (!isTransportFailure(error)) return
+    if (!isTransportFailure(error)) {
+      // A non-transport response (e.g. HTTP 4xx) proves the backend is reachable.
+      if (this.failures !== 0 || this.retryAt !== null) {
+        this.failures = 0
+        this.retryAt = null
+        this.emit()
+      }
+      return
+    }
 
     this.failures += 1
     if (this.failures >= this.failureThreshold) {
-      // Back off further each time a probe fails, so a long outage settles
-      // into occasional checks rather than a steady drip of doomed requests.
       const attempts = this.failures - this.failureThreshold
       const delay = Math.min(this.cooldownMs * 2 ** attempts, this.maxCooldownMs)
       this.retryAt = this.now() + jittered(delay)
+      this.rejectQueued()
     }
     this.emit()
   }

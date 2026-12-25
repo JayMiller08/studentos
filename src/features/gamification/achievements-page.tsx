@@ -1,5 +1,5 @@
 import { format, parseISO } from 'date-fns'
-import { Award, Flame, Star, Trophy, Zap } from 'lucide-react'
+import { Award, EyeOff, Flame, Lock, Sparkles, Star, Trophy, Zap } from 'lucide-react'
 import * as React from 'react'
 import { useAuth } from '@/app/providers/auth-provider'
 import { PageHeader } from '@/components/page-header'
@@ -13,25 +13,40 @@ import { StatTile } from '@/components/ui/stat-tile'
 import { StreakFlame } from '@/components/ui/streak-flame'
 import { XpBar } from '@/components/ui/xp-bar'
 import { useAchievements } from '@/features/gamification/hooks'
-import { cn } from '@/lib/utils'
+import { useSyncBadges } from '@/hooks/use-award-xp'
 import { effectiveStreak, heldFreezes, isStreakProtected } from '@/lib/streak'
+import { cn } from '@/lib/utils'
 import { BADGES, levelProgress } from '@/services/gamification-service'
 
 export function AchievementsPage() {
-  const { profile } = useAuth()
+  const { user, profile } = useAuth()
   const { data: achievements = [] } = useAchievements()
+  const syncBadges = useSyncBadges()
+  const syncedUserRef = React.useRef<string | null>(null)
 
+  React.useEffect(() => {
+    if (!user?.id || syncedUserRef.current === user.id) return
+    syncedUserRef.current = user.id
+    void syncBadges(['focus', 'habits', 'streak', 'social'])
+  }, [user?.id, syncBadges])
+
+  const activeIds = React.useMemo(() => new Set(BADGES.map((badge) => badge.id)), [])
   const unlockedIds = React.useMemo(
-    () => new Set(achievements.map((achievement) => achievement.badge_id)),
-    [achievements],
+    () => new Set(achievements.map((achievement) => achievement.badge_id).filter((id) => activeIds.has(id))),
+    [achievements, activeIds],
   )
   const unlockedAt = React.useMemo(
     () => new Map(achievements.map((a) => [a.badge_id, a.unlocked_at])),
     [achievements],
   )
 
+  const standardBadges = React.useMemo(() => BADGES.filter((b) => !b.hidden), [])
+  const hiddenBadges = React.useMemo(() => BADGES.filter((b) => b.hidden), [])
+
   const progress = levelProgress(profile?.xp ?? 0)
   const unlockedCount = unlockedIds.size
+  const unlockedStandardCount = standardBadges.filter((b) => unlockedIds.has(b.id)).length
+  const unlockedHiddenCount = hiddenBadges.filter((b) => unlockedIds.has(b.id)).length
   const freezeCount = profile ? (heldFreezes(profile) ?? 0) : 0
   const streak = effectiveStreak(profile)
 
@@ -39,7 +54,7 @@ export function AchievementsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Achievements"
-        description="Level up as you build better study habits"
+        description="Level up as you stay consistent with focus, habits, and hidden milestones"
         actions={
           <StreakFlame days={streak} freezes={freezeCount} protectedToday={isStreakProtected(profile)} />
         }
@@ -86,7 +101,13 @@ export function AchievementsPage() {
               tone="streak"
               hint={freezeCount > 0 ? `${freezeCount} freeze${freezeCount === 1 ? '' : 's'} held` : undefined}
             />
-            <StatTile icon={Trophy} label="Badges" value={`${unlockedCount}/${BADGES.length}`} tone="primary" />
+            <StatTile
+              icon={Trophy}
+              label="Badges"
+              value={`${unlockedCount}/${BADGES.length}`}
+              hint={`${unlockedHiddenCount}/${hiddenBadges.length} hidden`}
+              tone="primary"
+            />
           </div>
         </CardContent>
       </HeroCard>
@@ -94,11 +115,11 @@ export function AchievementsPage() {
       <SectionCard
         data-tour="badges"
         icon={Award}
-        title="Badges"
-        description={`${unlockedCount} of ${BADGES.length} unlocked`}
+        title="Milestones"
+        description={`${unlockedStandardCount} of ${standardBadges.length} unlocked`}
       >
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {BADGES.map((badge) => {
+          {standardBadges.map((badge) => {
             const unlocked = unlockedIds.has(badge.id)
             const date = unlockedAt.get(badge.id)
             return (
@@ -111,8 +132,6 @@ export function AchievementsPage() {
                     : 'border-dashed opacity-55 grayscale',
                 )}
               >
-                {/* Earned badges sit on a soft disc, so the grid reads as a trophy
-                    shelf rather than a list of greyed-out emoji. */}
                 <span
                   aria-hidden
                   className={cn(
@@ -133,6 +152,72 @@ export function AchievementsPage() {
                     +{badge.xp_reward} XP
                   </Badge>
                 ) : null}
+              </div>
+            )
+          })}
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        data-tour="hidden-badges"
+        icon={EyeOff}
+        title="Hidden Achievements"
+        description={`${unlockedHiddenCount} of ${hiddenBadges.length} discovered — keep exploring to reveal the rest`}
+      >
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {hiddenBadges.map((badge) => {
+            const unlocked = unlockedIds.has(badge.id)
+            const date = unlockedAt.get(badge.id)
+
+            if (!unlocked) {
+              return (
+                <div
+                  key={badge.id}
+                  data-badge-state="hidden"
+                  className="bg-muted/30 flex flex-col items-center gap-1.5 rounded-xl border border-dashed p-4 text-center"
+                >
+                  <span
+                    aria-hidden
+                    className="bg-muted text-muted-foreground flex size-12 items-center justify-center rounded-full border border-dashed"
+                  >
+                    <Lock className="size-5" />
+                  </span>
+                  <p className="text-sm font-medium">Hidden achievement</p>
+                  <p className="text-muted-foreground text-xs">
+                    Keep studying, building habits, and connecting to reveal this secret.
+                  </p>
+                  <Badge variant="muted" className="mt-1">
+                    Hidden
+                  </Badge>
+                </div>
+              )
+            }
+
+            return (
+              <div
+                key={badge.id}
+                data-badge-state="discovered"
+                className="border-quest/35 bg-quest/8 shadow-e1 hover:shadow-e2 relative flex flex-col items-center gap-1.5 rounded-xl border p-4 text-center transition-all duration-200 hover:-translate-y-0.5"
+              >
+                <span
+                  aria-hidden
+                  className="bg-quest/15 ring-quest/25 flex size-12 items-center justify-center rounded-full text-2xl ring-1"
+                >
+                  {badge.emoji}
+                </span>
+                <p className="flex items-center gap-1 text-sm font-semibold">
+                  <Sparkles aria-hidden className="text-quest size-3.5 shrink-0" />
+                  {badge.name}
+                </p>
+                <p className="text-muted-foreground text-xs">{badge.description}</p>
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5">
+                  <Badge variant="muted" className="border-quest/30 text-quest">
+                    Secret
+                  </Badge>
+                  <Badge variant="success">
+                    {date ? format(parseISO(date), 'd MMM yyyy') : 'Discovered'}
+                  </Badge>
+                </div>
               </div>
             )
           })}

@@ -1,7 +1,7 @@
-import { Flame, LogOut, Menu, Settings as SettingsIcon, User } from 'lucide-react'
+import { Flame, LogOut, Menu, Settings as SettingsIcon, UserRound } from 'lucide-react'
 import * as React from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { MOBILE_NAV_ITEMS, navSectionsForRole, type NavItem } from '@/app/navigation'
+import { MOBILE_NAV_ITEMS, NAV_SECTIONS, type NavItem } from '@/app/navigation'
 import { useAuth } from '@/app/providers/auth-provider'
 import { XpBar } from '@/components/ui/xp-bar'
 import { effectiveStreak } from '@/lib/streak'
@@ -10,15 +10,17 @@ import { Logo } from '@/components/logo'
 import { LevelChip } from '@/components/ui/level-chip'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { NotificationsBell } from '@/features/notifications/notifications-bell'
-import { useReminderGeneration } from '@/features/notifications/hooks'
+import { PushOptInDialog } from '@/features/notifications/push-opt-in-dialog'
+import { usePushSubscriptionSync, useReminderGeneration } from '@/features/notifications/hooks'
 import { InstallBanner } from '@/features/pwa/install-banner'
 import { ProductTour } from '@/features/tour/product-tour'
 import { TourButton } from '@/features/tour/tour-button'
 import { TourProvider } from '@/features/tour/tour-provider'
 import { WhatsNewDialog } from '@/features/updates/whats-new-dialog'
 import { ConnectionBanner } from '@/components/connection-banner'
-import { CookieConsent } from '@/components/cookie-consent'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { getAvatarIconComponent } from '@/features/profile/avatar-icons'
+import { parseAvatarPreset } from '@/lib/profile-social'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -32,11 +34,9 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/s
 import { cn, getInitials } from '@/lib/utils'
 
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
-  const { profile } = useAuth()
-  const sections = navSectionsForRole(profile?.role)
   return (
     <nav aria-label="Main navigation" className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 py-4">
-      {sections.map((section) => (
+      {NAV_SECTIONS.map((section) => (
         <div key={section.label ?? 'root'} className="flex flex-col gap-0.5">
           {section.label ? (
             <p className="text-muted-foreground px-3 pb-1.5 text-[11px] font-semibold tracking-[0.14em] uppercase">
@@ -110,19 +110,29 @@ function SidebarPlayerCard({ onNavigate }: { onNavigate?: () => void }) {
   const streak = effectiveStreak(profile)
   const name = profile.full_name ?? user?.email ?? 'Student'
   const streakText = streak > 0 ? `, ${streak}-day streak` : ''
+  const parsedAvatar = parseAvatarPreset(profile.avatar_preset)
+  const AvatarIcon = parsedAvatar ? getAvatarIconComponent(parsedAvatar.iconId) : null
 
   return (
     <div className="border-sidebar-border border-t p-3">
       <Link
-        to="/app/achievements"
+        to="/app/profile"
         onClick={onNavigate}
-        aria-label={`${name}: level ${progress.level}, ${profile.xp.toLocaleString()} XP${streakText}. View achievements`}
+        aria-label={`${name}: level ${progress.level}, ${profile.xp.toLocaleString()} XP${streakText}. View profile`}
         className="bg-card shadow-e1 hover:shadow-e2 focus-visible:ring-ring/60 block rounded-xl border p-3 transition-shadow focus-visible:ring-2 focus-visible:outline-none"
       >
         <div className="flex items-center gap-2.5">
           <Avatar className="size-9">
-            {profile.avatar_url ? <AvatarImage src={profile.avatar_url} alt="" /> : null}
-            <AvatarFallback className="text-xs">{getInitials(name)}</AvatarFallback>
+            <AvatarFallback
+              className={cn(parsedAvatar && AvatarIcon ? 'text-white select-none' : 'text-xs')}
+              style={parsedAvatar && AvatarIcon ? { background: parsedAvatar.bgStyle } : undefined}
+            >
+              {parsedAvatar && AvatarIcon ? (
+                <AvatarIcon aria-hidden className="size-4.5" strokeWidth={2} />
+              ) : (
+                getInitials(name)
+              )}
+            </AvatarFallback>
           </Avatar>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{name}</p>
@@ -153,6 +163,8 @@ function UserMenu() {
   const { profile, user, signOut } = useAuth()
   const navigate = useNavigate()
   const name = profile?.full_name ?? user?.email ?? 'Student'
+  const parsedAvatar = parseAvatarPreset(profile?.avatar_preset)
+  const AvatarIcon = parsedAvatar ? getAvatarIconComponent(parsedAvatar.iconId) : null
 
   return (
     <DropdownMenu>
@@ -163,8 +175,16 @@ function UserMenu() {
           className="focus-visible:ring-ring/60 rounded-full outline-none focus-visible:ring-2"
         >
           <Avatar>
-            {profile?.avatar_url ? <AvatarImage src={profile.avatar_url} alt="" /> : null}
-            <AvatarFallback>{getInitials(name)}</AvatarFallback>
+            <AvatarFallback
+              className={cn(parsedAvatar && AvatarIcon && 'text-white select-none')}
+              style={parsedAvatar && AvatarIcon ? { background: parsedAvatar.bgStyle } : undefined}
+            >
+              {parsedAvatar && AvatarIcon ? (
+                <AvatarIcon aria-hidden className="size-4.5" strokeWidth={2} />
+              ) : (
+                getInitials(name)
+              )}
+            </AvatarFallback>
           </Avatar>
         </button>
       </DropdownMenuTrigger>
@@ -174,8 +194,8 @@ function UserMenu() {
           <span className="text-muted-foreground truncate text-xs font-normal">{user?.email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => navigate('/app/settings')}>
-          <User /> Profile
+        <DropdownMenuItem onSelect={() => navigate('/app/profile')}>
+          <UserRound /> Profile
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => navigate('/app/settings')}>
           <SettingsIcon /> Settings
@@ -269,8 +289,10 @@ function MobileBottomNav() {
 
 export function AppLayout() {
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false)
-  // Synthesizes today's assignment/exam reminders once per session.
+  // Synthesizes today's habit & streak-at-risk reminders once per session.
   useReminderGeneration()
+  // Keeps this device's Web Push subscription synced when permission is granted.
+  usePushSubscriptionSync()
 
   return (
     <TourProvider>
@@ -350,7 +372,7 @@ export function AppLayout() {
         <InstallBanner />
         <ProductTour />
         <WhatsNewDialog />
-        <CookieConsent />
+        <PushOptInDialog />
       </div>
     </TourProvider>
   )

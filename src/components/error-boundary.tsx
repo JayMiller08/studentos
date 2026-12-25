@@ -27,15 +27,23 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     // Stale chunk after a new deploy — reload once to pick up fresh assets.
     if (/Failed to fetch dynamically imported module|Importing a module script failed/.test(error.message)) {
       const key = 'studentos.chunk-reload'
-      if (!sessionStorage.getItem(key)) {
-        sessionStorage.setItem(key, '1')
-        window.location.reload()
+      try {
+        if (!sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, '1')
+          window.location.reload()
+        }
+      } catch {
+        // Storage may be blocked in strict privacy modes.
       }
     }
   }
 
   private reset = () => {
-    sessionStorage.removeItem('studentos.chunk-reload')
+    try {
+      sessionStorage.removeItem('studentos.chunk-reload')
+    } catch {
+      // Ignore blocked storage.
+    }
     this.setState({ error: null })
   }
 

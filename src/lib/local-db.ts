@@ -54,7 +54,11 @@ function readAll<T extends RowShape>(tableName: string): T[] {
 }
 
 function writeAll<T extends RowShape>(tableName: string, rows: T[]): void {
-  localStorage.setItem(storageKey(tableName), JSON.stringify(rows))
+  try {
+    localStorage.setItem(storageKey(tableName), JSON.stringify(rows))
+  } catch {
+    // Storage may be blocked or full; still notify listeners so in-flight UI doesn't hang.
+  }
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: { table: tableName } }))
 }
 
@@ -155,6 +159,12 @@ export const localDb = {
       tableName,
       rows.filter((row) => row.id !== id),
     )
+    // Mirror Postgres ON DELETE CASCADE for habits -> habit_logs in demo mode.
+    if (tableName === 'habits') {
+      const logs = readAll('habit_logs')
+      const remaining = logs.filter((row) => row.habit_id !== id)
+      if (remaining.length !== logs.length) writeAll('habit_logs', remaining)
+    }
   },
 
   count(tableName: string, filters?: Filter[]): number {

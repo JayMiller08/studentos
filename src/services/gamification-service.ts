@@ -1,93 +1,55 @@
-import { startOfDay } from 'date-fns'
+import { getDay, parseISO, startOfDay } from 'date-fns'
 import { advanceStreak, effectiveStreak, STARTING_STREAK_FREEZES, type StreakAdvance } from '@/lib/streak'
 import { supabase } from '@/lib/supabase'
+import { toDateKey } from '@/lib/utils'
 import { byUser, rpc, table } from '@/services/db'
 import type {
   Achievement,
-  Assignment,
   BadgeDef,
+  Habit,
   HabitLog,
-  Note,
   PomodoroSession,
   Profile,
   StudySession,
-  Task,
   XpLedgerEntry,
 } from '@/types/models'
 
 /**
- * Gamification: XP, levels and achievements.
+ * Gamification: XP, levels, streaks and achievements.
  *
  * Level curve: level n starts at 100 · (n−1)² XP — early levels come fast,
  * later ones reward consistency (L2 @ 100, L3 @ 400, L5 @ 1600, L10 @ 8100).
  *
  * Since migration 00016 the client never writes XP, a level, a streak or a
- * badge. It reports what happened — "this task is done" — and the database
- * decides what that is worth: `record_activity` for activity, `unlock_badge`
- * for badges, and quiz grading for answers. Demo mode has no database, so each
- * of those has a local twin below that keeps the same rules on localStorage.
+ * badge. It reports what happened — "this focus block is done" or "this habit
+ * reached its target" — and the database decides what that is worth via
+ * `record_activity` and `unlock_badge`. Demo mode mirrors the same rules on
+ * localStorage.
  */
 
-export type XpEvent =
-  | 'task_completed'
-  | 'assignment_created'
-  | 'assignment_submitted'
-  | 'pomodoro_completed'
-  | 'study_session'
-  | 'habit_completed'
-  | 'note_created'
+export type XpEvent = 'pomodoro_completed' | 'study_session' | 'habit_completed'
 
 export interface ActivityRule {
   /** XP per occurrence. */
   amount: number
-  /** Occurrences paid per student per day; later ones are recorded at 0. */
+  /** Occurrences paid per user per rolling 24h window; later ones record at 0. */
   dailyCap: number
-  /** Whether it counts as studying for the daily streak. */
+  /** Whether it counts as active for the daily streak. */
   advancesStreak: boolean
 }
 
 /**
  * What each activity pays.
  *
- * The database owns these (`xp_rewards`, migration 00016), so this copy is for
- * explaining a reward and for demo mode; `xp-integrity-sql.test.ts` fails if
- * the two drift. Rebalanced down when the quiz engine landed: ticked boxes and
- * minutes on a timer are self-reported, so they pay a token amount — enough to
- * acknowledge the work, not enough to be worth gaming — and the daily caps
- * bound what gaming them could earn. The numbers that matter are in QUIZ_XP.
- *
- * `study_session` is time studied that wasn't a finished pomodoro: a deep work
- * block, a pomodoro stopped early. It pays nothing but keeps the streak.
+ * Mirrors `public.xp_rewards` (migrations 00016 & 00021); `xp-integrity-sql.test.ts`
+ * verifies parity. Both completed pomodoros, deep work / partial focus sessions,
+ * and habit completions keep the daily streak alive.
  */
 export const ACTIVITY_RULES: Record<XpEvent, ActivityRule> = {
-  task_completed: { amount: 3, dailyCap: 20, advancesStreak: true },
   pomodoro_completed: { amount: 5, dailyCap: 12, advancesStreak: true },
   study_session: { amount: 0, dailyCap: 0, advancesStreak: true },
-  habit_completed: { amount: 5, dailyCap: 10, advancesStreak: false },
-  note_created: { amount: 5, dailyCap: 5, advancesStreak: false },
-  assignment_created: { amount: 5, dailyCap: 5, advancesStreak: false },
-  assignment_submitted: { amount: 50, dailyCap: 2, advancesStreak: false },
+  habit_completed: { amount: 5, dailyCap: 10, advancesStreak: true },
 }
-
-/**
- * XP for verified answers. Display only.
- *
- * Deliberately NOT part of XpEvent: these are granted by the `quiz-grade` Edge
- * Function through `award_xp`, against an answer key the browser never sees. If
- * the client could award them, they would be worth exactly as much as the
- * numbers above. This copy exists so the result screen can explain the score,
- * and `quiz-xp-parity.test.ts` fails if it drifts from the function.
- */
-export const QUIZ_XP = {
-  /** Per correct answer. */
-  correct: 8,
-  /** Flat, for finishing an attempt at all. */
-  completed: 15,
-  /** Bonus for passing a boss quiz. */
-  boss: 120,
-  /** Share of a boss quiz that must be right to defeat it. */
-  bossPassRatio: 0.8,
-} as const
 
 export function levelForXp(xp: number): number {
   return Math.floor(Math.sqrt(Math.max(0, xp) / 100)) + 1
@@ -106,58 +68,79 @@ export function levelProgress(xp: number): { level: number; current: number; nee
   return { level, current, needed, percent: Math.round((current / needed) * 100) }
 }
 
-/** Badge catalog — mirrors the seeded `badges` table (source of truth in SQL). */
+/** Active badge catalog — mirrors `public.badges` (8 visible + 16 hidden). */
 export const BADGES: BadgeDef[] = [
-  { id: 'first-assignment', name: 'Off the Blocks', description: 'Create your first assignment', emoji: '📝', xp_reward: 50 },
-  { id: 'first-submission', name: 'Shipped It', description: 'Mark your first assignment as submitted', emoji: '🚀', xp_reward: 100 },
-  { id: 'first-pomodoro', name: 'Deep Diver', description: 'Complete your first Pomodoro focus session', emoji: '🍅', xp_reward: 50 },
-  { id: 'focus-10h', name: 'Focus Apprentice', description: 'Log 10 hours of focused study', emoji: '⏱️', xp_reward: 150 },
-  { id: 'focus-50h', name: 'Focus Master', description: 'Log 50 hours of focused study', emoji: '🧠', xp_reward: 400 },
-  { id: 'streak-7', name: 'One Week Wonder', description: 'Keep a 7-day study streak', emoji: '🔥', xp_reward: 200 },
-  { id: 'streak-30', name: 'Unstoppable', description: 'Keep a 30-day study streak', emoji: '🌋', xp_reward: 600 },
-  { id: 'habit-builder', name: 'Habit Builder', description: 'Complete a habit 21 times', emoji: '🌱', xp_reward: 200 },
-  { id: 'note-taker', name: 'Scribe', description: 'Write 10 notes', emoji: '📚', xp_reward: 100 },
-  { id: 'early-bird', name: 'Early Bird', description: 'Submit an assignment 3+ days before its deadline', emoji: '🐦', xp_reward: 150 },
-  { id: 'level-5', name: 'Rising Star', description: 'Reach level 5', emoji: '⭐', xp_reward: 0 },
-  { id: 'level-10', name: 'Campus Legend', description: 'Reach level 10', emoji: '🏆', xp_reward: 0 },
+  // Standard visible milestones
+  { id: 'first-pomodoro', name: 'Deep Diver', description: 'Complete your first Pomodoro focus session', emoji: '🍅', xp_reward: 50, hidden: false, category: 'focus' },
+  { id: 'focus-10h', name: 'Focus Apprentice', description: 'Log 10 hours of focused work', emoji: '⏱️', xp_reward: 150, hidden: false, category: 'focus' },
+  { id: 'focus-50h', name: 'Focus Master', description: 'Log 50 hours of focused work', emoji: '🧠', xp_reward: 400, hidden: false, category: 'focus' },
+  { id: 'streak-7', name: 'One Week Wonder', description: 'Keep a 7-day streak alive', emoji: '🔥', xp_reward: 200, hidden: false, category: 'streak' },
+  { id: 'streak-30', name: 'Unstoppable', description: 'Keep a 30-day streak alive', emoji: '🌋', xp_reward: 600, hidden: false, category: 'streak' },
+  { id: 'habit-builder', name: 'Habit Builder', description: 'Complete habits 21 times', emoji: '🌱', xp_reward: 200, hidden: false, category: 'habits' },
+  { id: 'level-5', name: 'Rising Star', description: 'Reach level 5', emoji: '⭐', xp_reward: 0, hidden: false, category: 'streak' },
+  { id: 'level-10', name: 'Legend', description: 'Reach level 10', emoji: '🏆', xp_reward: 0, hidden: false, category: 'streak' },
+  // Hidden secret achievements
+  { id: 'night-owl', name: 'Midnight Scholar', description: 'Complete a 15+ min focus session between 11 PM and 5 AM', emoji: '🦉', xp_reward: 75, hidden: true, category: 'focus' },
+  { id: 'early-riser', name: 'Dawn Patrol', description: 'Complete a 15+ min focus session between 5 AM and 8 AM', emoji: '🌅', xp_reward: 75, hidden: true, category: 'focus' },
+  { id: 'deep-work-marathon', name: 'Flow State', description: 'Complete a single 90+ minute Deep Work session', emoji: '🏔️', xp_reward: 150, hidden: true, category: 'focus' },
+  { id: 'zero-distractions', name: 'Laser Locked', description: 'Complete 5 focus sessions (25+ min) with zero distractions', emoji: '🧘', xp_reward: 100, hidden: true, category: 'focus' },
+  { id: 'pomodoro-hat-trick', name: 'Hat Trick', description: 'Finish 3 completed Pomodoro focus sessions in a single day', emoji: '🎩', xp_reward: 100, hidden: true, category: 'focus' },
+  { id: 'focus-100h', name: 'Centurion', description: 'Log 100 hours of focused work', emoji: '👑', xp_reward: 750, hidden: true, category: 'focus' },
+  { id: 'habit-architect', name: 'Routine Architect', description: 'Maintain 5 or more active habits at once', emoji: '🏗️', xp_reward: 75, hidden: true, category: 'habits' },
+  { id: 'habit-century', name: 'Century Club', description: 'Log 100 total habit check-ins', emoji: '💯', xp_reward: 350, hidden: true, category: 'habits' },
+  { id: 'full-sweep', name: 'Clean Sweep', description: 'Complete 4 or more distinct habits in a single day', emoji: '✨', xp_reward: 100, hidden: true, category: 'habits' },
+  { id: 'weekend-warrior', name: 'Weekend Warrior', description: 'Stay active on 4 or more weekend days', emoji: '🛡️', xp_reward: 125, hidden: true, category: 'habits' },
+  { id: 'streak-14', name: 'Fortnight Force', description: 'Keep a 14-day streak alive', emoji: '⚡', xp_reward: 250, hidden: true, category: 'streak' },
+  { id: 'streak-100', name: 'Diamond Discipline', description: 'Keep a 100-day streak alive', emoji: '💎', xp_reward: 1000, hidden: true, category: 'streak' },
+  { id: 'level-15', name: 'Ascended', description: 'Reach level 15', emoji: '🌌', xp_reward: 0, hidden: true, category: 'streak' },
+  { id: 'squad-founder', name: 'Team Player', description: 'Start or join an accountability squad', emoji: '🤝', xp_reward: 75, hidden: true, category: 'social' },
+  { id: 'cheerleader', name: 'Hype Squad', description: 'Send 3 or more squad nudges or profile kudos to friends', emoji: '📣', xp_reward: 75, hidden: true, category: 'social' },
+  { id: 'crowd-favorite', name: 'Crowd Favorite', description: 'Receive 5 or more kudos reactions on your profile', emoji: '🌟', xp_reward: 100, hidden: true, category: 'social' },
 ]
 
 /**
- * The numbers behind the threshold badges.
- *
- * `badge_earned()` (migrations 00016 and 00019) checks the same numbers before
- * a badge can pay, so a client that skipped these checks gains nothing; the
- * copy here only decides when it is worth asking. `xp-integrity-sql.test.ts`
- * holds them equal.
+ * Thresholds checked by `badge_earned()` in SQL (migration 00025).
+ * `xp-integrity-sql.test.ts` holds them equal.
  */
 export const BADGE_THRESHOLDS = {
-  /** Minutes studied, in total. */
+  /** Minutes focused, in total. */
   'focus-10h': 600,
   'focus-50h': 3000,
-  /** Habit check-ins, in total. */
+  'focus-100h': 6000,
+  /** Focus session secret milestones. */
+  'deep-work-marathon': 90,
+  'zero-distractions': 5,
+  'pomodoro-hat-trick': 3,
+  /** Habit milestones. */
   'habit-builder': 21,
-  /** Notes written. */
-  'note-taker': 10,
+  'habit-architect': 5,
+  'habit-century': 100,
+  'full-sweep': 4,
+  'weekend-warrior': 4,
   /** Best streak, in days. */
   'streak-7': 7,
+  'streak-14': 14,
   'streak-30': 30,
-  /** Days to spare between submitting an assignment and its deadline. */
-  'early-bird': 3,
+  'streak-100': 100,
   /** Level reached. */
   'level-5': 5,
   'level-10': 10,
+  'level-15': 15,
+  /** Social milestones. */
+  cheerleader: 3,
+  'crowd-favorite': 5,
 } as const
+
+const SOCIAL_BADGE_IDS = ['squad-founder', 'cheerleader', 'crowd-favorite'] as const
 
 const achievements = () => table<Achievement>('achievements')
 const ledger = () => table<XpLedgerEntry>('xp_ledger')
-
-const DAY_MS = 24 * 60 * 60 * 1000
 
 // ── Recording progress ──────────────────────────────────────────────────────
 
 /** What recording one activity did. */
 export interface ActivityResult {
-  /** XP this occurrence paid: 0 for a repeat, or once the day's cap is reached. */
+  /** XP this occurrence paid: 0 for a repeat, or once the 24h cap is reached. */
   awarded: number
   totalXp: number
   level: number
@@ -189,7 +172,6 @@ interface ActivityRow {
   streak_changed: boolean
 }
 
-/** The server's streak report, in the shape advanceStreak() produces locally. */
 function streakFromRow(row: ActivityRow): StreakAdvance | null {
   if (!row.streak_changed || row.streak === null || row.active_on === null) return null
   return {
@@ -205,10 +187,20 @@ function streakFromRow(row: ActivityRow): StreakAdvance | null {
 }
 
 /**
- * `award_xp`'s twin, for demo mode: idempotent on (user, event, source), so
- * the local store keeps the ledger's rules — the first time pays, a replay
- * does not, and every payment leaves a ledger row.
+ * Canonical source key matching SQL `canonical_activity_source()` so demo mode
+ * cannot double-pay alternate casings or extra colon segments either.
  */
+function canonicalSourceId(event: XpEvent, sourceId: string): string | null {
+  if (event === 'habit_completed') {
+    const match = /^([^:]+):(\d{4}-\d{2}-\d{2})$/.exec(sourceId.trim())
+    if (!match) return null
+    return `${match[1]!.toLowerCase()}:${match[2]}`
+  }
+  const trimmed = sourceId.trim().toLowerCase()
+  return trimmed.length > 0 && trimmed.length <= 128 ? trimmed : null
+}
+
+/** `award_xp`'s twin, for demo mode. */
 export async function awardXpLocally(
   userId: string,
   event: string,
@@ -237,16 +229,11 @@ export async function awardXpLocally(
   return { awarded: paid, totalXp, level }
 }
 
-/**
- * `touch_streak`'s twin, for demo mode. Today is the device's day here; the
- * server uses the profile's timezone, which onboarding sets to the device's.
- */
+/** `touch_streak`'s twin, for demo mode. */
 export async function touchStreakLocally(userId: string): Promise<StreakAdvance | null> {
   const profiles = table<Profile>('profiles')
   const profile = await profiles.get(userId)
   if (!profile) return null
-  // localStorage stores any field, so the column always "exists" here; a demo
-  // profile from before freezes simply starts with the standard grant.
   const advance = advanceStreak({
     ...profile,
     streak_freezes: profile.streak_freezes ?? STARTING_STREAK_FREEZES,
@@ -255,19 +242,11 @@ export async function touchStreakLocally(userId: string): Promise<StreakAdvance 
   return advance
 }
 
-/**
- * `activity_happened`'s twin. Demo mode has nothing to protect, but keeping the
- * check means a call made before its row is saved fails here too, rather than
- * paying in demo and silently failing in production.
- */
+/** `activity_happened`'s twin for demo mode. */
 async function happenedLocally(userId: string, event: XpEvent, sourceId: string): Promise<boolean> {
   const own = <Row extends { user_id: string }>(row: Row | null): row is Row =>
     row !== null && row.user_id === userId
   switch (event) {
-    case 'task_completed': {
-      const task = await table<Task>('tasks').get(sourceId)
-      return own(task) && task.status === 'done'
-    }
     case 'study_session': {
       const session = await table<StudySession>('study_sessions').get(sourceId)
       return own(session) && session.minutes > 0
@@ -280,6 +259,7 @@ async function happenedLocally(userId: string, event: XpEvent, sourceId: string)
     }
     case 'habit_completed': {
       const [habitId, logDate] = sourceId.split(':')
+      if (!habitId || !logDate) return false
       const logged = await table<HabitLog>('habit_logs').count(
         byUser(userId, [
           { column: 'habit_id', op: 'eq', value: habitId },
@@ -288,38 +268,32 @@ async function happenedLocally(userId: string, event: XpEvent, sourceId: string)
       )
       return logged > 0
     }
-    case 'note_created':
-      return own(await table<Note>('notes').get(sourceId))
-    case 'assignment_created':
-      return own(await table<Assignment>('assignments').get(sourceId))
-    case 'assignment_submitted': {
-      const assignment = await table<Assignment>('assignments').get(sourceId)
-      return own(assignment) && (assignment.status === 'submitted' || assignment.status === 'graded')
-    }
   }
 }
 
 /** `record_activity`'s twin, for demo mode. */
 async function recordActivityLocally(userId: string, event: XpEvent, sourceId: string): Promise<ActivityResult> {
-  if (!(await happenedLocally(userId, event, sourceId))) {
+  const canonical = canonicalSourceId(event, sourceId)
+  if (!canonical || !(await happenedLocally(userId, event, canonical))) {
     throw new Error('There is nothing to record for that.')
   }
   const rule = ACTIVITY_RULES[event]
+  const windowStart = Math.min(startOfDay(new Date()).getTime(), Date.now() - 24 * 60 * 60 * 1000)
   const paidToday = (
     await ledger().list({
       filters: byUser(userId, [
         { column: 'event', op: 'eq', value: event },
-        { column: 'created_at', op: 'gte', value: startOfDay(new Date()).toISOString() },
+        { column: 'created_at', op: 'gte', value: new Date(windowStart).toISOString() },
       ]),
     })
   ).filter((row) => row.amount > 0).length
 
-  const award = await awardXpLocally(userId, event, sourceId, paidToday >= rule.dailyCap ? 0 : rule.amount)
+  const award = await awardXpLocally(userId, event, canonical, paidToday >= rule.dailyCap ? 0 : rule.amount)
   const streak = rule.advancesStreak ? await touchStreakLocally(userId) : null
   return { awarded: award.awarded, totalXp: award.totalXp, level: award.level, streak }
 }
 
-/** `unlock_badge`'s twin, for demo mode. The caller has already checked the condition. */
+/** `unlock_badge`'s twin, for demo mode. */
 async function unlockBadgeLocally(userId: string, badgeId: string): Promise<BadgeUnlock> {
   const badge = BADGES.find((def) => def.id === badgeId)
   if (!badge) throw new Error(`Unknown badge "${badgeId}".`)
@@ -331,6 +305,243 @@ async function unlockBadgeLocally(userId: string, badgeId: string): Promise<Badg
   return { unlocked: held === 0, ...award }
 }
 
+// ── Badge evaluation helper ─────────────────────────────────────────────────
+
+export type BadgeScope = 'focus' | 'habits' | 'streak' | 'social'
+
+function sessionHour(startedAt: string): number {
+  const date = new Date(startedAt)
+  return Number.isNaN(date.getTime()) ? -1 : date.getHours()
+}
+
+function isWeekendKey(dateKey: string): boolean {
+  try {
+    const day = getDay(parseISO(dateKey))
+    return day === 0 || day === 6
+  } catch {
+    return false
+  }
+}
+
+export interface BadgeCheckResult {
+  unlockedBadges: BadgeDef[]
+  xpGained: number
+  totalXp: number
+  level: number
+}
+
+async function evaluateBadges(
+  userId: string,
+  profile: Profile,
+  initial: { totalXp: number; level: number; bestStreak: number },
+  scopes: ReadonlySet<BadgeScope>,
+): Promise<BadgeCheckResult> {
+  const held = new Set((await gamificationService.listAchievements(userId)).map((a) => a.badge_id))
+  let totalXp = initial.totalXp
+  let level = initial.level
+  let xpGained = 0
+  const unlockedBadges: BadgeDef[] = []
+
+  const tryUnlock = async (badgeId: string) => {
+    if (held.has(badgeId)) return
+    held.add(badgeId)
+    const unlock = await gamificationService.unlockBadge(userId, badgeId)
+    level = unlock.level
+    totalXp = unlock.totalXp
+    if (!unlock.unlocked) return
+    const def = BADGES.find((badge) => badge.id === badgeId)
+    if (def) unlockedBadges.push(def)
+    xpGained += unlock.awarded
+  }
+
+  let cachedSessions: Promise<StudySession[]> | null = null
+  let cachedPomodoros: Promise<PomodoroSession[]> | null = null
+  let cachedHabits: Promise<Habit[]> | null = null
+  let cachedLogs: Promise<HabitLog[]> | null = null
+
+  const getSessions = () => {
+    cachedSessions ??= table<StudySession>('study_sessions').list({ filters: byUser(userId) })
+    return cachedSessions
+  }
+  const getPomodoros = () => {
+    cachedPomodoros ??= table<PomodoroSession>('pomodoro_sessions').list({ filters: byUser(userId) })
+    return cachedPomodoros
+  }
+  const getHabits = () => {
+    cachedHabits ??= table<Habit>('habits').list({ filters: byUser(userId) })
+    return cachedHabits
+  }
+  const getLogs = () => {
+    cachedLogs ??= table<HabitLog>('habit_logs').list({ filters: byUser(userId) })
+    return cachedLogs
+  }
+
+  const checks: Array<{ id: string; passes: () => Promise<boolean> }> = []
+
+  if (scopes.has('focus')) {
+    const focusMins = async () => (await getSessions()).reduce((sum, s) => sum + s.minutes, 0)
+    checks.push(
+      {
+        id: 'first-pomodoro',
+        passes: async () => (await getPomodoros()).some((p) => p.kind === 'focus' && p.completed),
+      },
+      { id: 'focus-10h', passes: async () => (await focusMins()) >= BADGE_THRESHOLDS['focus-10h'] },
+      { id: 'focus-50h', passes: async () => (await focusMins()) >= BADGE_THRESHOLDS['focus-50h'] },
+      { id: 'focus-100h', passes: async () => (await focusMins()) >= BADGE_THRESHOLDS['focus-100h'] },
+      {
+        id: 'night-owl',
+        passes: async () =>
+          (await getSessions()).some((s) => {
+            if (s.minutes < 15) return false
+            const h = sessionHour(s.started_at)
+            return h >= 23 || (h >= 0 && h < 5)
+          }),
+      },
+      {
+        id: 'early-riser',
+        passes: async () =>
+          (await getSessions()).some((s) => {
+            if (s.minutes < 15) return false
+            const h = sessionHour(s.started_at)
+            return h >= 5 && h < 8
+          }),
+      },
+      {
+        id: 'deep-work-marathon',
+        passes: async () =>
+          (await getSessions()).some(
+            (s) => s.source === 'deep_work' && s.minutes >= BADGE_THRESHOLDS['deep-work-marathon'],
+          ),
+      },
+      {
+        id: 'zero-distractions',
+        passes: async () =>
+          (await getSessions()).filter((s) => s.minutes >= 25 && (s.distractions ?? 0) === 0).length >=
+          BADGE_THRESHOLDS['zero-distractions'],
+      },
+      {
+        id: 'pomodoro-hat-trick',
+        passes: async () => {
+          const perDay = new Map<string, number>()
+          for (const p of await getPomodoros()) {
+            if (p.kind !== 'focus' || !p.completed || !p.started_at) continue
+            const date = new Date(p.started_at)
+            if (Number.isNaN(date.getTime())) continue
+            const day = toDateKey(date)
+            perDay.set(day, (perDay.get(day) ?? 0) + 1)
+          }
+          return [...perDay.values()].some((count) => count >= BADGE_THRESHOLDS['pomodoro-hat-trick'])
+        },
+      },
+    )
+  }
+
+  if (scopes.has('habits')) {
+    checks.push(
+      { id: 'habit-builder', passes: async () => (await getLogs()).length >= BADGE_THRESHOLDS['habit-builder'] },
+      { id: 'habit-century', passes: async () => (await getLogs()).length >= BADGE_THRESHOLDS['habit-century'] },
+      {
+        id: 'habit-architect',
+        passes: async () =>
+          (await getHabits()).filter((h) => !h.archived).length >= BADGE_THRESHOLDS['habit-architect'],
+      },
+      {
+        id: 'full-sweep',
+        passes: async () => {
+          const byDay = new Map<string, Set<string>>()
+          for (const log of await getLogs()) {
+            const set = byDay.get(log.log_date) ?? new Set<string>()
+            set.add(log.habit_id)
+            byDay.set(log.log_date, set)
+          }
+          return [...byDay.values()].some((set) => set.size >= BADGE_THRESHOLDS['full-sweep'])
+        },
+      },
+    )
+  }
+
+  if (scopes.has('focus') || scopes.has('habits')) {
+    checks.push({
+      id: 'weekend-warrior',
+      passes: async () => {
+        const weekendDays = new Set<string>()
+        for (const s of await getSessions()) {
+          if (s.minutes <= 0 || !s.started_at) continue
+          const date = new Date(s.started_at)
+          if (Number.isNaN(date.getTime())) continue
+          const key = toDateKey(date)
+          if (isWeekendKey(key)) weekendDays.add(key)
+        }
+        for (const l of await getLogs()) {
+          if (isWeekendKey(l.log_date)) weekendDays.add(l.log_date)
+        }
+        return weekendDays.size >= BADGE_THRESHOLDS['weekend-warrior']
+      },
+    })
+  }
+
+  if (scopes.has('streak')) {
+    const best = Math.max(initial.bestStreak, profile.longest_streak, effectiveStreak(profile))
+    if (best >= BADGE_THRESHOLDS['streak-7']) checks.push({ id: 'streak-7', passes: async () => true })
+    if (best >= BADGE_THRESHOLDS['streak-14']) checks.push({ id: 'streak-14', passes: async () => true })
+    if (best >= BADGE_THRESHOLDS['streak-30']) checks.push({ id: 'streak-30', passes: async () => true })
+    if (best >= BADGE_THRESHOLDS['streak-100']) checks.push({ id: 'streak-100', passes: async () => true })
+  }
+
+  if (scopes.has('social')) {
+    if (supabase) {
+      // Social tables are locked behind RLS in Postgres; unlock_badge re-verifies server-side.
+      for (const id of SOCIAL_BADGE_IDS) {
+        if (!held.has(id)) await tryUnlock(id)
+      }
+    } else {
+      checks.push(
+        {
+          id: 'squad-founder',
+          passes: async () =>
+            (await table<{ id: string; user_id: string }>('squad_members').count(byUser(userId))) > 0,
+        },
+        {
+          id: 'cheerleader',
+          passes: async () => {
+            const [nudgesSent, kudosSent] = await Promise.all([
+              table<{ id: string; sender_user_id: string }>('squad_nudges').count([
+                { column: 'sender_user_id', op: 'eq', value: userId },
+              ]),
+              table<{ id: string; sender_user_id: string }>('profile_kudos').count([
+                { column: 'sender_user_id', op: 'eq', value: userId },
+              ]),
+            ])
+            return nudgesSent + kudosSent >= BADGE_THRESHOLDS.cheerleader
+          },
+        },
+        {
+          id: 'crowd-favorite',
+          passes: async () => {
+            const received = await table<{ id: string; recipient_user_id: string }>('profile_kudos').count([
+              { column: 'recipient_user_id', op: 'eq', value: userId },
+            ])
+            return received >= BADGE_THRESHOLDS['crowd-favorite']
+          },
+        },
+      )
+    }
+  }
+
+  for (const check of checks) {
+    if (!held.has(check.id) && (await check.passes())) await tryUnlock(check.id)
+  }
+
+  // Level checks run after XP-paying badges in case a badge pushed the user up a level.
+  if (scopes.has('streak') || unlockedBadges.length > 0) {
+    if (level >= BADGE_THRESHOLDS['level-5']) await tryUnlock('level-5')
+    if (level >= BADGE_THRESHOLDS['level-10']) await tryUnlock('level-10')
+    if (level >= BADGE_THRESHOLDS['level-15']) await tryUnlock('level-15')
+  }
+
+  return { unlockedBadges, xpGained, totalXp, level }
+}
+
 // ── Service ─────────────────────────────────────────────────────────────────
 
 export interface AwardResult {
@@ -340,6 +551,9 @@ export interface AwardResult {
   unlockedBadges: BadgeDef[]
   /** What the activity did to the streak, or null if it didn't move. */
   streak: StreakAdvance | null
+  /** Latest server-confirmed totals so callers can update refs without stale reads. */
+  totalXp: number
+  level: number
 }
 
 export const gamificationService = {
@@ -348,9 +562,8 @@ export const gamificationService = {
   },
 
   /**
-   * Report that something happened, identified by the row it happened to: the
-   * task's id, the study session's, `<habit id>:<yyyy-MM-dd>` for a habit
-   * check-in. The source is what makes it pay once.
+   * Report an activity, identified by the row it happened to: the study
+   * session id, or `<habit id>:<yyyy-MM-dd>` for a habit check-in.
    */
   async recordActivity(userId: string, event: XpEvent, sourceId: string): Promise<ActivityResult> {
     if (!supabase) return recordActivityLocally(userId, event, sourceId)
@@ -371,113 +584,62 @@ export const gamificationService = {
   },
 
   /**
-   * The level badges a total has earned, for XP paid outside award() — a
-   * graded quiz, a claimed quest — which would otherwise wait for the next
-   * ticked task to notice a level 5. Returns the badges it unlocked.
-   */
-  async unlockLevelBadges(userId: string, level: number): Promise<BadgeDef[]> {
-    const due = (['level-5', 'level-10'] as const).filter((id) => level >= BADGE_THRESHOLDS[id])
-    if (due.length === 0) return []
-    const held = new Set((await gamificationService.listAchievements(userId)).map((a) => a.badge_id))
-    const unlocked: BadgeDef[] = []
-    for (const badgeId of due) {
-      if (held.has(badgeId)) continue
-      if (!(await gamificationService.unlockBadge(userId, badgeId)).unlocked) continue
-      const def = BADGES.find((badge) => badge.id === badgeId)
-      if (def) unlocked.push(def)
-    }
-    return unlocked
-  },
-
-  /**
-   * Record an activity, then try any badges it might have unlocked. Returns
-   * what changed so the UI can celebrate.
+   * Record an activity, then evaluate all eligible standard & hidden badges.
    */
   async award(userId: string, profile: Profile, event: XpEvent, sourceId: string): Promise<AwardResult> {
     const activity = await gamificationService.recordActivity(userId, event, sourceId)
-    const result: AwardResult = {
-      xpGained: activity.awarded,
-      leveledUpTo: null,
-      unlockedBadges: [],
-      streak: activity.streak,
-    }
-    let level = activity.level
+    const scopes = new Set<BadgeScope>(['streak'])
+    if (event === 'pomodoro_completed' || event === 'study_session') scopes.add('focus')
+    if (event === 'habit_completed') scopes.add('habits')
 
-    // Read once, so a badge already held costs no further round trip.
-    const held = new Set((await gamificationService.listAchievements(userId)).map((a) => a.badge_id))
-
-    const countOf = (tableName: string) => table<{ id: string }>(tableName).count(byUser(userId))
-    const checks: Array<{ id: string; passes: () => Promise<boolean> }> = []
-
-    if (event === 'assignment_created') checks.push({ id: 'first-assignment', passes: async () => true })
-    if (event === 'assignment_submitted') {
-      checks.push({ id: 'first-submission', passes: async () => true })
-      // Days to spare from now, which is when it went in: the database stamps
-      // the submission time itself (00019) and checks the same margin.
-      checks.push({
-        id: 'early-bird',
-        passes: async () => {
-          const assignment = await table<Assignment>('assignments').get(sourceId)
-          return (
-            assignment !== null &&
-            Date.parse(assignment.due_at) - Date.now() >= BADGE_THRESHOLDS['early-bird'] * DAY_MS
-          )
-        },
-      })
-    }
-    if (event === 'pomodoro_completed') {
-      checks.push({ id: 'first-pomodoro', passes: async () => true })
-      // Both thresholds are about total *minutes*, so this cannot be a count()
-      // of rows — twenty five-minute sessions are not ten hours. The sum is read
-      // once and shared, and only if one of the two is still to earn.
-      let focusMinutes: Promise<number> | null = null
-      const totalFocusMinutes = () => {
-        focusMinutes ??= table<StudySession>('study_sessions')
-          .list({ filters: byUser(userId) })
-          .then((sessions) => sessions.reduce((sum, session) => sum + session.minutes, 0))
-        return focusMinutes
-      }
-      checks.push({ id: 'focus-10h', passes: async () => (await totalFocusMinutes()) >= BADGE_THRESHOLDS['focus-10h'] })
-      checks.push({ id: 'focus-50h', passes: async () => (await totalFocusMinutes()) >= BADGE_THRESHOLDS['focus-50h'] })
-    }
-    if (event === 'habit_completed') {
-      checks.push({
-        id: 'habit-builder',
-        passes: async () => (await countOf('habit_logs')) >= BADGE_THRESHOLDS['habit-builder'],
-      })
-    }
-    if (event === 'note_created') {
-      checks.push({ id: 'note-taker', passes: async () => (await countOf('notes')) >= BADGE_THRESHOLDS['note-taker'] })
-    }
-
-    // Streak badges piggyback on any event, against the best streak — as it
-    // stands after this activity — which is what the database checks too.
-    const best = activity.streak
+    const bestStreak = activity.streak
       ? activity.streak.patch.longest_streak
       : Math.max(profile.longest_streak, effectiveStreak(profile))
-    if (best >= BADGE_THRESHOLDS['streak-7']) checks.push({ id: 'streak-7', passes: async () => true })
-    if (best >= BADGE_THRESHOLDS['streak-30']) checks.push({ id: 'streak-30', passes: async () => true })
 
-    const tryUnlock = async (badgeId: string) => {
-      if (held.has(badgeId)) return
-      held.add(badgeId)
-      const unlock = await gamificationService.unlockBadge(userId, badgeId)
-      // Always the newest figures, so the level badges below see the XP any
-      // badge just paid.
-      level = unlock.level
-      if (!unlock.unlocked) return
-      const def = BADGES.find((badge) => badge.id === badgeId)
-      if (def) result.unlockedBadges.push(def)
-      result.xpGained += unlock.awarded
+    const badgeCheck = await evaluateBadges(
+      userId,
+      profile,
+      { totalXp: activity.totalXp, level: activity.level, bestStreak },
+      scopes,
+    )
+
+    return {
+      xpGained: activity.awarded + badgeCheck.xpGained,
+      leveledUpTo: badgeCheck.level > profile.level ? badgeCheck.level : null,
+      unlockedBadges: badgeCheck.unlockedBadges,
+      streak: activity.streak,
+      totalXp: badgeCheck.totalXp,
+      level: badgeCheck.level,
     }
+  },
 
-    for (const check of checks) {
-      if (!held.has(check.id) && (await check.passes())) await tryUnlock(check.id)
+  /**
+   * Check & unlock any newly earned badges across the requested scopes
+   * (used for social actions, habit creation, and passive checks on /achievements).
+   */
+  async syncBadges(
+    userId: string,
+    profile: Profile,
+    scopes: BadgeScope[] = ['focus', 'habits', 'streak', 'social'],
+  ): Promise<AwardResult> {
+    const badgeCheck = await evaluateBadges(
+      userId,
+      profile,
+      {
+        totalXp: profile.xp,
+        level: profile.level,
+        bestStreak: Math.max(profile.longest_streak, effectiveStreak(profile)),
+      },
+      new Set(scopes),
+    )
+
+    return {
+      xpGained: badgeCheck.xpGained,
+      leveledUpTo: badgeCheck.level > profile.level ? badgeCheck.level : null,
+      unlockedBadges: badgeCheck.unlockedBadges,
+      streak: null,
+      totalXp: badgeCheck.totalXp,
+      level: badgeCheck.level,
     }
-    if (level >= BADGE_THRESHOLDS['level-5']) await tryUnlock('level-5')
-    if (level >= BADGE_THRESHOLDS['level-10']) await tryUnlock('level-10')
-
-    if (level > profile.level) result.leveledUpTo = level
-    return result
   },
 }

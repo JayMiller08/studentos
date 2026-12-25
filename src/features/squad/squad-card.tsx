@@ -11,14 +11,14 @@ export interface SquadCardProps {
   className?: string
 }
 
-/** The squad on the dashboard: where the student stands this week, or how to start one. */
+/** Squad summary on the dashboard (no background polling while on Dashboard). */
 export function SquadCard({ className }: SquadCardProps) {
   const squad = useMySquad()
-  const board = useSquadBoard(Boolean(squad.data))
+  const board = useSquadBoard(Boolean(squad.data), { poll: false })
   const ranked = rankStandings(board.data ?? [])
   const me = ranked.find(({ row }) => row.isMe)
-  // The top three, plus the student's own line when they are further down.
-  const shown = ranked.filter((entry, index) => index < 3 || entry.row.isMe)
+  const focusingCount = (board.data ?? []).filter((member) => !member.isMe && member.isFocusing).length
+  const shown = ranked.filter((_, index) => index < 3 || ranked[index]?.row.isMe)
 
   const description = squad.isLoading
     ? undefined
@@ -27,7 +27,7 @@ export function SquadCard({ className }: SquadCardProps) {
       : squad.data.memberCount < SQUAD_MIN
         ? `Forming: ${squad.data.memberCount} of ${SQUAD_MIN} to start`
         : me
-          ? `You're ${ordinal(me.rank)} of ${ranked.length} this week`
+          ? `You're ${ordinal(me.rank)} of ${ranked.length}${focusingCount > 0 ? ` · ${focusingCount} focusing live` : ''}`
           : undefined
 
   return (
@@ -49,8 +49,8 @@ export function SquadCard({ className }: SquadCardProps) {
         <ListSkeleton rows={3} />
       ) : !squad.data ? (
         <p className="text-muted-foreground text-sm">
-          Study with {SQUAD_MIN - 1} to {SQUAD_MAX - 1} friends: the same three quests each week, and a table of who
-          earned what. They see your handle, never your name.
+          Stay consistent with {SQUAD_MIN - 1} to {SQUAD_MAX - 1} friends: weekly XP, streaks, live
+          co-focus status, and quick nudges — handle-only.
         </p>
       ) : (
         <ol className="space-y-1">
@@ -60,9 +60,17 @@ export function SquadCard({ className }: SquadCardProps) {
               className={cn('flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm', row.isMe && 'bg-league/8')}
             >
               <span className="text-muted-foreground w-5 shrink-0 text-right font-semibold tabular-nums">{rank}</span>
-              <span className="min-w-0 flex-1 truncate font-medium">
-                {row.handle}
-                {row.isMe ? <span className="text-muted-foreground font-normal"> (you)</span> : null}
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-medium">
+                {row.isFocusing ? (
+                  <>
+                    <span aria-hidden className="bg-success size-2 shrink-0 animate-pulse rounded-full" />
+                    <span className="sr-only">Focusing now: </span>
+                  </>
+                ) : null}
+                <span className="truncate">
+                  {row.handle}
+                  {row.isMe ? <span className="text-muted-foreground font-normal"> (you)</span> : null}
+                </span>
               </span>
               <span className="text-xp shrink-0 font-semibold tabular-nums">{row.weeklyXp.toLocaleString()} XP</span>
             </li>

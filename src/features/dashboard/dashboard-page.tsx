@@ -1,606 +1,299 @@
-import {
-  differenceInCalendarDays,
-  format,
-  formatDistanceToNow,
-  parseISO,
-  startOfDay,
-  endOfDay,
-} from 'date-fns'
-import {
-  ArrowRight,
-  BookOpen,
-  BrainCircuit,
-  CalendarDays,
-  CalendarPlus,
-  CheckCircle2,
-  Download,
-  Flame,
-  ListTodo,
-  Plus,
-  Quote,
-  Snowflake,
-  Sparkles,
-  StickyNote,
-  Timer,
-  UserRoundPen,
-  Zap,
-} from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowRight, Check, Flame, Play, Plus, Repeat, Timer, Trophy } from 'lucide-react'
 import * as React from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '@/app/providers/auth-provider'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { CardContent } from '@/components/ui/card'
 import { HeroCard } from '@/components/ui/hero-card'
-import { PageSkeleton } from '@/components/ui/page-skeleton'
-import { Progress } from '@/components/ui/progress'
+import { ListSkeleton } from '@/components/ui/page-skeleton'
 import { SectionCard } from '@/components/ui/section-card'
-import { StatTile } from '@/components/ui/stat-tile'
-import { useAssignments, useModules } from '@/features/assignments/hooks'
-import { useCalendarEvents } from '@/features/calendar/hooks'
-import { useNotes } from '@/features/notes/hooks'
-import { useStudySessions } from '@/features/focus/hooks'
-import { ModuleBadge } from '@/features/assignments/module-badge'
-import { PriorityBadge } from '@/features/assignments/priority-badge'
-import { badgeProgress, quizStanding } from '@/features/dashboard/progress'
+import { badgeProgress } from '@/features/dashboard/progress'
 import { ProgressHud } from '@/features/dashboard/progress-hud'
-import { QuizScoresCard } from '@/features/dashboard/quiz-scores-card'
-import { QuestBoardCard } from '@/features/quests/quest-board-card'
-import { SquadCard } from '@/features/squad/squad-card'
+import { useStudySessions } from '@/features/focus/hooks'
 import { useAchievements } from '@/features/gamification/hooks'
-import { useTasks, useToggleTask } from '@/features/planner/hooks'
-import { useQuizAttempts, useQuizzes } from '@/features/quiz/hooks'
-import { usePlan } from '@/hooks/use-plan'
-import { usePwaInstall } from '@/hooks/use-pwa-install'
-import { getMissingProfileFields } from '@/lib/profile-completeness'
-import { quoteOfTheDay } from '@/lib/quotes'
+import { useMySquad, useSquadBoard } from '@/features/squad/hooks'
+import { SquadCard } from '@/features/squad/squad-card'
+import { useAwardXp } from '@/hooks/use-award-xp'
+import { useRealtimeTable } from '@/hooks/use-realtime'
+import { queryKeys } from '@/lib/query-keys'
 import { effectiveStreak, heldFreezes, isStreakProtected } from '@/lib/streak'
-import { cn, formatDueDistance, formatMinutes, percent, todayKey } from '@/lib/utils'
-import { isActiveAssignment, isOverdue } from '@/services/assignments-service'
-import { calendarService } from '@/services/calendar-service'
+import { cn, formatMinutes, todayKey } from '@/lib/utils'
 import { computeFocusStats } from '@/services/focus-service'
-import { notePreview } from '@/services/notes-service'
-import { orderAssignments } from '@/services/priority-engine'
+import { completedThisPeriod, habitsService } from '@/services/habits-service'
+import type { Habit } from '@/types/models'
 
-/**
- * The day in one line, under the greeting.
- *
- * The header used to repeat the date here, which the student already knows.
- * What they don't know until they read the whole page is how much is waiting.
- */
-function daySummary(tasksLeft: number, dueThisWeek: number, overdue: number): string {
-  const parts: string[] = []
-  if (overdue > 0) parts.push(`${overdue} overdue`)
-  if (tasksLeft > 0) parts.push(`${tasksLeft} task${tasksLeft === 1 ? '' : 's'} left today`)
-  if (dueThisWeek > 0) parts.push(`${dueThisWeek} due this week`)
-  return parts.length > 0 ? parts.join(' · ') : 'A clear day — a good one to get ahead.'
-}
-
-function greeting(): string {
-  const hour = new Date().getHours()
-  if (hour < 5) return 'Burning the midnight oil'
+function greetingFor(hour: number): string {
   if (hour < 12) return 'Good morning'
-  if (hour < 18) return 'Good afternoon'
+  if (hour < 17) return 'Good afternoon'
   return 'Good evening'
 }
 
-export function DashboardPage() {
-  const { profile } = useAuth()
-  const { has } = usePlan()
-  const smartPrioritization = has('smartPrioritization')
-  const { canInstall, promptInstall } = usePwaInstall()
-  const { data: assignments = [], isLoading: assignmentsLoading } = useAssignments()
-  const { data: modules = [] } = useModules()
-  const { data: tasks = [], isLoading: tasksLoading } = useTasks()
-  const { data: events = [] } = useCalendarEvents()
-  const { data: sessions = [] } = useStudySessions()
-  const { data: notes = [] } = useNotes()
-  const { data: quizzes = [], isLoading: quizzesLoading } = useQuizzes()
-  const { data: attempts = [], isLoading: attemptsLoading } = useQuizAttempts()
-  const { data: achievements, isLoading: achievementsLoading } = useAchievements()
-  const toggleTask = useToggleTask()
-
-  const firstName = profile?.full_name?.split(' ')[0] ?? 'there'
-  const today = new Date()
-  const quote = quoteOfTheDay()
-  const moduleById = React.useMemo(() => new Map(modules.map((m) => [m.id, m])), [modules])
-
-  const active = assignments.filter(isActiveAssignment)
-  const ordering = React.useMemo(
-    () => orderAssignments(active, { smart: smartPrioritization }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `active` is rebuilt each render from `assignments`
-    [assignments, smartPrioritization],
-  )
-  const topPriority = ordering.items[0]
-  const topReason = topPriority ? ordering.scoreById.get(topPriority.id) : undefined
-
-  const todaysTasks = tasks
-    .filter((task) => task.scheduled_on === todayKey())
-    .sort((a, b) => (a.start_minutes ?? 9999) - (b.start_minutes ?? 9999))
-  const doneToday = todaysTasks.filter((task) => task.status === 'done').length
-
-  const todaysEvents = React.useMemo(
-    () => calendarService.expandForRange(events, startOfDay(today), endOfDay(today)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `today` is stable per render pass
-    [events],
-  )
-
-  const upcoming = active
-    .filter((assignment) => !isOverdue(assignment))
-    .slice(0, 4)
-  const overdueCount = active.filter((assignment) => isOverdue(assignment)).length
-
-  const stats = React.useMemo(() => computeFocusStats(sessions), [sessions])
-  const missingProfileFields = getMissingProfileFields(profile)
-  // Derived, not read straight off the profile: the stored counter is stale the
-  // moment a student stops showing up. See effectiveStreak.
-  const streak = effectiveStreak(profile)
-  const streakProtected = isStreakProtected(profile)
-  const freezes = profile ? (heldFreezes(profile) ?? 0) : 0
-  // notesService already orders by updated_at, so these are the latest saves.
-  const recentNotes = notes.slice(0, 4)
-
-  // Null until loaded, so the strip shows placeholders rather than a zero that
-  // is not true yet — "0 of 12 badges" for a beat is a small lie.
-  const standing = React.useMemo(
-    () => (attemptsLoading ? null : quizStanding(attempts)),
-    [attempts, attemptsLoading],
-  )
-  const badges = React.useMemo(
-    () => (achievementsLoading || !achievements ? null : badgeProgress(achievements)),
-    [achievements, achievementsLoading],
-  )
-  const progressHud = (
-    <ProgressHud
-      xp={profile?.xp ?? 0}
-      streak={{
-        days: streak,
-        // The stored best can lag a streak that is still running.
-        best: Math.max(profile?.longest_streak ?? 0, streak),
-        freezes,
-        protectedToday: streakProtected,
-      }}
-      quiz={standing}
-      badges={badges}
-    />
-  )
-
-  const loading = assignmentsLoading || tasksLoading
-  const dueThisWeek = active.filter(
-    (assignment) =>
-      !isOverdue(assignment) && differenceInCalendarDays(parseISO(assignment.due_at), today) <= 7,
-  ).length
-
-  const header = (
-    <PageHeader
-      eyebrow={format(today, 'EEEE, d MMMM')}
-      title={`${greeting()}, ${firstName}`}
-      // Withheld while loading: "a clear day" over an unloaded list is a
-      // claim about the student's week that may be false.
-      description={
-        loading ? undefined : daySummary(todaysTasks.length - doneToday, dueThisWeek, overdueCount)
+function readActiveTimerBanner(userId: string): { label: string; kind: 'pomodoro' | 'deep' } | null {
+  try {
+    const deepRaw = localStorage.getItem(`studentos.focus.${userId}.deepwork`)
+    if (deepRaw) {
+      const parsed = JSON.parse(deepRaw) as { startedAt?: number }
+      if (parsed.startedAt && Date.now() - parsed.startedAt < 12 * 60 * 60 * 1000) {
+        return { label: 'Deep work timer is running', kind: 'deep' }
       }
-    />
-  )
-
-  // The first paint of a returning student's dashboard used to be every empty
-  // state at once — "no assignments", "nothing planned" — replaced a beat later
-  // by their actual week. Placeholders say "not yet" instead of "nothing".
-  if (loading) {
-    return (
-      // The progress strip renders straight away: it reads the profile, which
-      // is already loaded, and placeholders its own slower numbers.
-      <div className="space-y-6">
-        {header}
-        {progressHud}
-        <PageSkeleton cards={5} />
-      </div>
-    )
+    }
+    const pomoRaw = localStorage.getItem(`studentos.focus.${userId}.state`)
+    if (pomoRaw) {
+      const parsed = JSON.parse(pomoRaw) as { status?: string; phase?: string }
+      if (parsed.status === 'running') {
+        const phaseLabel =
+          parsed.phase === 'focus' ? 'Pomodoro focus' : parsed.phase === 'long_break' ? 'Long break' : 'Short break'
+        return { label: `${phaseLabel} timer is running`, kind: 'pomodoro' }
+      }
+    }
+  } catch {
+    // Ignore blocked or unreadable storage.
   }
+  return null
+}
+
+function TodayHabitsCard() {
+  const { user } = useAuth()
+  const queryClient = useQueryClient()
+  const awardXp = useAwardXp()
+  const today = todayKey()
+  const userId = user?.id
+
+  useRealtimeTable('habits', userId, userId ? queryKeys.habits(userId) : [])
+  useRealtimeTable('habit_logs', userId, userId ? queryKeys.allHabitLogs(userId) : [])
+
+  const habitsQuery = useQuery({
+    queryKey: queryKeys.habits(userId ?? ''),
+    queryFn: () => habitsService.list(userId!),
+    enabled: Boolean(userId),
+  })
+  const logsQuery = useQuery({
+    queryKey: queryKeys.habitLogs(userId ?? '', today, today),
+    queryFn: () => habitsService.listLogs(userId!, today, today),
+    enabled: Boolean(userId),
+  })
+
+  const checkHabit = useMutation({
+    mutationFn: (habit: Habit) => habitsService.incrementLog(userId!, habit.id, today, habit.target_count),
+    onSuccess: (result, habit) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.allHabitLogs(userId!) })
+      if (result.completedNow) {
+        void awardXp('habit_completed', `${habit.id}:${today}`)
+      }
+    },
+  })
+
+  const habits = habitsQuery.data ?? []
+  const logs = logsQuery.data ?? []
+  const isLoading = habitsQuery.isLoading || logsQuery.isLoading
+
+  return (
+    <SectionCard
+      data-tour="dashboard-habits"
+      icon={Repeat}
+      title="Today's habits"
+      description={
+        habits.length > 0
+          ? 'Check off your habits to earn XP and keep your streak alive'
+          : 'Small daily reps build lasting streaks'
+      }
+      action={
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/app/habits">
+            Manage <ArrowRight />
+          </Link>
+        </Button>
+      }
+    >
+      {isLoading ? (
+        <ListSkeleton rows={3} />
+      ) : habits.length === 0 ? (
+        <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed p-5">
+          <p className="text-muted-foreground text-sm">
+            You haven&apos;t added any habits yet. Start with one small daily habit.
+          </p>
+          <Button asChild size="sm">
+            <Link to="/app/habits">
+              <Plus /> Create a habit
+            </Link>
+          </Button>
+        </div>
+      ) : (
+        <ul className="space-y-1.5">
+          {habits.slice(0, 6).map((habit) => {
+            const todayEntry = logs.find((l) => l.habit_id === habit.id && l.log_date === today)
+            const count = todayEntry?.count ?? 0
+            const done = habit.cadence === 'daily' ? count >= habit.target_count : completedThisPeriod(habit, logs).done
+            const isMulti = habit.target_count > 1 && habit.cadence === 'daily'
+            return (
+              <li
+                key={habit.id}
+                className={cn(
+                  'flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors',
+                  done && 'bg-success/6 border-success/30',
+                )}
+              >
+                <span
+                  aria-hidden
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg text-base"
+                  style={{ backgroundColor: `color-mix(in oklab, ${habit.color} 15%, transparent)` }}
+                >
+                  {habit.emoji}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className={cn('truncate text-sm font-medium', done && 'text-muted-foreground line-through')}>
+                    {habit.name}
+                  </p>
+                  <p className="text-muted-foreground text-xs capitalize">
+                    {isMulti ? `${count}/${habit.target_count} today` : habit.cadence}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={done ? 'secondary' : 'outline'}
+                  aria-pressed={done}
+                  aria-label={
+                    isMulti
+                      ? `Log ${habit.name} (${count} of ${habit.target_count})`
+                      : `${done ? 'Undo' : 'Complete'} ${habit.name}`
+                  }
+                  disabled={checkHabit.isPending}
+                  onClick={() => checkHabit.mutate(habit)}
+                >
+                  {done ? (
+                    <>
+                      <Check className="size-3.5" /> Done
+                    </>
+                  ) : isMulti ? (
+                    `+1 (${count}/${habit.target_count})`
+                  ) : (
+                    'Check'
+                  )}
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </SectionCard>
+  )
+}
+
+export function DashboardPage() {
+  const { user, profile } = useAuth()
+  const sessionsQuery = useStudySessions()
+  const achievementsQuery = useAchievements()
+  const squadQuery = useMySquad()
+  const boardQuery = useSquadBoard(Boolean(squadQuery.data), { poll: false })
+
+  const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? 'there'
+  const sessionsData = sessionsQuery.data
+  const focusStats = React.useMemo(() => computeFocusStats(sessionsData ?? []), [sessionsData])
+  const badges = achievementsQuery.data ? badgeProgress(achievementsQuery.data) : null
+
+  const activeTimer = user ? readActiveTimerBanner(user.id) : null
+  const focusingMates = (boardQuery.data ?? []).filter((member) => !member.isMe && member.isFocusing)
+
+  const streak = effectiveStreak(profile)
+  const freezes = profile ? (heldFreezes(profile) ?? 0) : 0
+  const protectedToday = isStreakProtected(profile)
 
   return (
     <div className="space-y-6">
-      {header}
+      <PageHeader
+        title={`${greetingFor(new Date().getHours())}, ${firstName}`}
+        description="Focus deeply, keep your habits alive, and stay accountable with your squad."
+        actions={
+          <Button asChild>
+            <Link to="/app/focus">
+              <Play /> {activeTimer ? 'Open timer' : 'Start focus'}
+            </Link>
+          </Button>
+        }
+      />
 
-      {/* A missed day that a freeze is covering — not yet a lost streak */}
-      {streakProtected ? (
-        // Opaque, not tinted: a translucent tint lets the fixed background gradient
-        // show through, and over its lighter end the body text fell to 4.46:1.
-        <Card className="border-league/40 bg-card shadow-e2" role="status">
-          <CardContent className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-            <div className="bg-league/15 text-league flex size-10 shrink-0 items-center justify-center rounded-full">
-              <Snowflake aria-hidden className="size-5" />
-            </div>
-            <div className="flex-1">
-              <p className="font-medium">A streak freeze is holding your {streak}-day streak</p>
-              <p className="text-muted-foreground text-sm">
-                You missed yesterday. Log a focus session or finish a task today and the freeze
-                keeps your streak going — miss today as well and it resets.
+      <ProgressHud
+        xp={profile?.xp ?? 0}
+        streak={{ days: streak, best: profile?.longest_streak ?? 0, freezes, protectedToday }}
+        focus={
+          sessionsQuery.isLoading
+            ? null
+            : { todayMinutes: focusStats.todayMinutes, weekMinutes: focusStats.weekMinutes }
+        }
+        badges={badges}
+      />
+
+      <HeroCard data-tour="focus-cta" tone="primary">
+        <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-muted-foreground flex items-center gap-1.5 text-xs font-semibold tracking-[0.14em] uppercase">
+                <Timer aria-hidden className="text-primary size-3.5" /> Focus session
               </p>
+              {activeTimer ? <Badge variant="success">Running</Badge> : null}
+              {focusingMates.length > 0 ? (
+                <Badge variant="secondary">
+                  {focusingMates.length} squadmate{focusingMates.length === 1 ? '' : 's'} focusing now
+                </Badge>
+              ) : null}
             </div>
-            <Button asChild size="sm" className="shrink-0">
+            <h2 className="font-display text-2xl font-semibold tracking-tight">
+              {activeTimer
+                ? activeTimer.label
+                : focusStats.todayMinutes > 0
+                  ? `${formatMinutes(focusStats.todayMinutes)} focused today — ready for another block?`
+                  : 'Ready to start your first focus block today?'}
+            </h2>
+            <p className="text-muted-foreground text-sm">
+              Choose a Pomodoro cycle or open-ended Deep Work with offline ambient sound.
+              {focusingMates.length > 0
+                ? ` Live right now: ${focusingMates.map((m) => `@${m.handle}`).join(', ')}.`
+                : ''}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Button asChild size="lg">
               <Link to="/app/focus">
-                <Timer /> Start focusing
+                <Play /> {activeTimer ? 'Return to timer' : 'Start focusing'}
               </Link>
             </Button>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {/* Profile completion notice — surfaces missing required details */}
-      {missingProfileFields.length > 0 ? (
-        <Card className="border-warning/40 bg-warning/8" role="alert">
-          <CardContent className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-            <div className="bg-warning/15 text-warning-foreground dark:text-warning flex size-10 shrink-0 items-center justify-center rounded-full">
-              <UserRoundPen aria-hidden className="size-5" />
-            </div>
-            <div className="flex-1">
-              <p className="font-medium">Finish setting up your profile</p>
-              <p className="text-muted-foreground text-sm">
-                Missing: {missingProfileFields.join(', ')}. Complete these so StudentOS can plan
-                around your studies.
-              </p>
-            </div>
-            <Button asChild size="sm" className="shrink-0">
-              <Link to="/app/settings">Complete profile</Link>
-            </Button>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {/* Where the student stands: first thing on the page, lighter than the
-          priority card so the one thing to do next still leads. */}
-      {progressHud}
-
-      {/* Priority hero — the answer to "what should I do right now?" */}
-      <HeroCard data-tour="priority">
-        <CardContent className="space-y-4">
-          <p className="text-muted-foreground flex items-center gap-2 text-xs font-medium tracking-wide uppercase">
-            <Sparkles aria-hidden className="text-primary size-3.5" /> Today's priority
-          </p>
-          {topPriority ? (
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <ModuleBadge
-                    module={topPriority.module_id ? moduleById.get(topPriority.module_id) : undefined}
-                  />
-                  {topReason ? <PriorityBadge score={topReason} /> : null}
-                  {isOverdue(topPriority) ? <Badge variant="destructive">Overdue</Badge> : null}
-                </div>
-                {/* The largest text on the page: the one thing to do next. */}
-                <h2 className="font-display mt-1.5 text-2xl leading-tight font-semibold tracking-tight">
-                  {topPriority.title}
-                </h2>
-                <p className="text-muted-foreground text-sm">
-                  {formatDueDistance(topPriority.due_at)} ·{' '}
-                  {formatMinutes(
-                    Math.round(
-                      topPriority.estimated_minutes * (1 - topPriority.progress / 100),
-                    ),
-                  )}{' '}
-                  remaining · {topPriority.weight}% of grade
-                </p>
-                <div className="mt-2.5 flex items-center gap-2">
-                  <Progress
-                    value={topPriority.progress}
-                    aria-label={`${topPriority.title} is ${topPriority.progress}% complete`}
-                    className="h-1.5 max-w-56"
-                  />
-                  <span className="text-muted-foreground text-xs tabular-nums">
-                    {topPriority.progress}%
-                  </span>
-                </div>
-                {ordering.smart ? null : (
-                  <p className="text-muted-foreground mt-2 text-xs">
-                    Picked by due date.{' '}
-                    <Link to="/app/billing" className="text-primary font-medium hover:underline">
-                      Smart prioritization
-                    </Link>{' '}
-                    also weighs grade impact and work left.
-                  </p>
-                )}
-              </div>
-              <div className="flex shrink-0 gap-2">
-                <Button asChild>
-                  <Link to="/app/focus">
-                    <Timer /> Start focusing
-                  </Link>
-                </Button>
-                <Button asChild variant="outline">
-                  <Link to="/app/assignments">
-                    Details <ArrowRight />
-                  </Link>
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-              <p className="text-muted-foreground flex-1 text-sm">
-                No active assignments — add one and StudentOS will tell you exactly what to work on
-                first.
-              </p>
-              <Button asChild>
-                <Link to="/app/assignments">
-                  <Plus /> Add assignment
-                </Link>
-              </Button>
-            </div>
-          )}
+          </div>
         </CardContent>
       </HeroCard>
 
-      {/*
-        Bento: a six-column track at xl so tiles can be one, two or three
-        columns wide. A uniform grid made the quote card look as important as
-        the day's tasks; spans let the layout say which is which.
-      */}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
-        {/* Today's tasks — the tallest tile, and the one students act on */}
-        <SectionCard
-          data-tour="today"
-          className="xl:col-span-2 xl:row-span-2"
-          icon={ListTodo}
-          title="Today's tasks"
-          description={
-            todaysTasks.length === 0 ? 'Nothing planned yet' : `${doneToday}/${todaysTasks.length} done`
-          }
-          action={
-            todaysTasks.length > 0 ? (
-              <span className="text-muted-foreground text-xs tabular-nums">
-                {percent(doneToday, todaysTasks.length)}%
-              </span>
-            ) : undefined
-          }
-        >
-          {todaysTasks.length > 0 ? (
-            <Progress
-              value={percent(doneToday, todaysTasks.length)}
-              aria-label={`${doneToday} of ${todaysTasks.length} tasks done today`}
-              className="mb-3 h-1.5"
-            />
-          ) : null}
-          {todaysTasks.length === 0 ? (
-            <Button asChild variant="outline" className="w-full">
-              <Link to="/app/planner">
-                <Plus /> Plan your day
-              </Link>
-            </Button>
-          ) : (
-            <ul className="space-y-1.5">
-              {todaysTasks.slice(0, 7).map((task) => {
-                const done = task.status === 'done'
-                return (
-                  <li key={task.id}>
-                    <button
-                      type="button"
-                      onClick={() => toggleTask.mutate({ task, completed: !done })}
-                      className="hover:bg-accent flex w-full items-center gap-2.5 rounded-lg p-2 text-left transition-colors"
-                    >
-                      <CheckCircle2
-                        aria-hidden
-                        className={cn('size-4.5 shrink-0', done ? 'text-success' : 'text-muted-foreground/40')}
-                      />
-                      <span className={cn('flex-1 truncate text-sm', done && 'text-muted-foreground line-through')}>
-                        {task.title}
-                      </span>
-                      {task.start_minutes !== null ? (
-                        <span className="text-muted-foreground text-xs tabular-nums">
-                          {String(Math.floor(task.start_minutes / 60)).padStart(2, '0')}:
-                          {String(task.start_minutes % 60).padStart(2, '0')}
-                        </span>
-                      ) : null}
-                    </button>
-                  </li>
-                )
-              })}
-              {todaysTasks.length > 7 ? (
-                <li>
-                  <Button asChild variant="link" size="sm" className="px-2">
-                    <Link to="/app/planner">View all {todaysTasks.length} tasks</Link>
-                  </Button>
-                </li>
-              ) : null}
-            </ul>
-          )}
-        </SectionCard>
-
-        {/* Upcoming assignments */}
-        <SectionCard
-          className="xl:col-span-2"
-          icon={BookOpen}
-          title="Upcoming assignments"
-          description={
-            overdueCount > 0
-              ? `${overdueCount} overdue need${overdueCount === 1 ? 's' : ''} attention`
-              : undefined
-          }
-        >
-          {upcoming.length === 0 ? (
-            <p className="text-muted-foreground text-sm">All clear — nothing due soon.</p>
-          ) : (
-            <ul className="space-y-2.5">
-              {upcoming.map((assignment) => {
-                const days = differenceInCalendarDays(parseISO(assignment.due_at), today)
-                return (
-                  <li key={assignment.id} className="flex items-center gap-3">
-                    <div
-                      className={cn(
-                        'flex size-9 shrink-0 flex-col items-center justify-center rounded-lg text-center',
-                        days <= 2 ? 'bg-destructive/10 text-destructive' : 'bg-secondary text-secondary-foreground',
-                      )}
-                    >
-                      <span className="text-sm leading-4 font-bold">
-                        {format(parseISO(assignment.due_at), 'd')}
-                      </span>
-                      <span className="text-[9px] uppercase">
-                        {format(parseISO(assignment.due_at), 'MMM')}
-                      </span>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{assignment.title}</p>
-                      <p className="text-muted-foreground text-xs">
-                        {formatDueDistance(assignment.due_at)}
-                      </p>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </SectionCard>
-
-        {/* Today's schedule */}
-        <SectionCard className="xl:col-span-2" icon={CalendarDays} title="Today's schedule">
-          {todaysEvents.length === 0 ? (
-            <p className="text-muted-foreground text-sm">No classes or events today.</p>
-          ) : (
-            <ul className="space-y-2">
-              {todaysEvents.slice(0, 5).map((occurrence) => (
-                <li key={occurrence.occurrenceKey} className="flex items-center gap-3">
-                  <span className="text-muted-foreground w-11 shrink-0 text-xs tabular-nums">
-                    {format(occurrence.starts_at, 'HH:mm')}
-                  </span>
-                  <span
-                    aria-hidden
-                    className="h-6 w-1 shrink-0 rounded-full"
-                    style={{ backgroundColor: occurrence.color ?? 'var(--primary)' }}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{occurrence.title}</p>
-                    {occurrence.location ? (
-                      <p className="text-muted-foreground truncate text-xs">{occurrence.location}</p>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Button asChild variant="link" size="sm" className="mt-1 px-0">
-            <Link to="/app/calendar">Open calendar</Link>
-          </Button>
-        </SectionCard>
-
-        {/* The second row, beside the tasks: what to do this week, and the
-            verified answers that are the XP that counts */}
-        <QuestBoardCard className="xl:col-span-2" />
-        <QuizScoresCard
-          className="xl:col-span-2"
-          quizzes={quizzes}
-          attempts={attempts}
-          loading={quizzesLoading || attemptsLoading}
-        />
-
-        {/* Study time, the squad's week and recent notes share the third row */}
-        <SectionCard className="xl:col-span-2" icon={Timer} title="Study time">
-          <div className="grid grid-cols-3 gap-3">
-            <StatTile label="Today" value={formatMinutes(stats.todayMinutes)} />
-            <StatTile label="This week" value={formatMinutes(stats.weekMinutes)} tone="primary" />
-            <StatTile
-              icon={Flame}
-              label="Focus streak"
-              value={`${stats.currentStreakDays}d`}
-              tone="streak"
-            />
-          </div>
-        </SectionCard>
-
-        <SquadCard className="xl:col-span-2" />
-
-        {/* Recently saved notes */}
-        <SectionCard className="xl:col-span-2" icon={StickyNote} title="Recent notes">
-          {recentNotes.length === 0 ? (
-            <Button asChild variant="outline" className="w-full">
-              <Link to="/app/notes">
-                <Plus /> Write your first note
-              </Link>
-            </Button>
-          ) : (
-            <ul className="space-y-1">
-              {recentNotes.map((note) => (
-                <li key={note.id}>
-                  <Link
-                    to={`/app/notes?note=${note.id}`}
-                    className="hover:bg-accent block rounded-lg p-2 transition-colors"
-                  >
-                    <div className="flex items-baseline gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {note.title || 'Untitled'}
-                      </span>
-                      <span className="text-muted-foreground shrink-0 text-[11px]">
-                        {formatDistanceToNow(parseISO(note.updated_at), { addSuffix: true })}
-                      </span>
-                    </div>
-                    <p className="text-muted-foreground truncate text-xs">
-                      {notePreview(note) || 'Empty note'}
-                    </p>
-                  </Link>
-                </li>
-              ))}
-              <li>
-                <Button asChild variant="link" size="sm" className="px-2">
-                  <Link to="/app/notes">Open notes</Link>
-                </Button>
-              </li>
-            </ul>
-          )}
-        </SectionCard>
-
-        {/* Quick actions */}
-        <SectionCard className="xl:col-span-4" icon={Zap} title="Quick actions">
-          {/* Five across from sm; on a phone the fifth takes the full row
-              rather than leaving a hole beside it. */}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
-            <Button asChild variant="outline" className="justify-start">
-              <Link to="/app/assignments">
-                <BookOpen /> Assignment
-              </Link>
-            </Button>
-            <Button asChild variant="outline" className="justify-start">
-              <Link to="/app/planner">
-                <ListTodo /> Task
-              </Link>
-            </Button>
-            <Button asChild variant="outline" className="justify-start">
-              <Link to="/app/calendar">
-                <CalendarPlus /> Event
-              </Link>
-            </Button>
-            <Button asChild variant="outline" className="justify-start">
-              <Link to="/app/focus">
-                <Timer /> Focus
-              </Link>
-            </Button>
-            <Button asChild variant="outline" className="justify-start">
-              <Link to="/app/quiz">
-                <BrainCircuit /> Quiz
-              </Link>
-            </Button>
-          </div>
-        </SectionCard>
-
-        {/* Quote of the day */}
-        <Card className="bg-secondary/50 xl:col-span-2">
-          <CardContent className="flex gap-3">
-            <Quote aria-hidden className="text-secondary-foreground/60 size-5 shrink-0" />
-            <div>
-              <p className="text-sm font-medium">{quote.text}</p>
-              <p className="text-muted-foreground mt-1 text-xs">— {quote.author}</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        {canInstall ? (
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <div className="lg:col-span-3">
+          <TodayHabitsCard />
+        </div>
+        <div className="space-y-4 lg:col-span-2">
+          <SquadCard />
           <SectionCard
-            className="xl:col-span-2"
-            icon={Download}
-            title="Install StudentOS"
-            description="Home-screen access, offline-ready."
+            icon={Trophy}
+            title="Streaks & badges"
+            description="Every focus session and habit check-in counts toward your streak."
+            action={
+              <Button asChild variant="ghost" size="sm">
+                <Link to="/app/achievements">
+                  View <ArrowRight />
+                </Link>
+              </Button>
+            }
           >
-            <Button onClick={() => void promptInstall()}>Install app</Button>
+            <div className="flex items-center justify-between text-sm">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Flame aria-hidden className="text-streak size-4" />
+                {streak > 0 ? `${streak}-day streak active` : 'No active streak yet'}
+              </span>
+              <span className="text-muted-foreground tabular-nums">
+                {badges ? `${badges.unlocked}/${badges.total} badges` : '—'}
+              </span>
+            </div>
           </SectionCard>
-        ) : null}
+        </div>
       </div>
     </div>
   )

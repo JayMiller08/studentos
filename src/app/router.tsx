@@ -1,13 +1,28 @@
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom'
-import { RedirectIfAuthenticated, RequireAdmin, RequireAuth } from '@/app/guards'
+import { RedirectIfAuthenticated, RequireAuth } from '@/app/guards'
 import { AppLayout } from '@/app/layouts/app-layout'
 import { AuthLayout } from '@/app/layouts/auth-layout'
 import { NotFoundPage } from '@/app/pages/not-found-page'
 import { RouteError, RouteFallback } from '@/app/route-states'
 
+/** Retired routes redirect cleanly to Dashboard so old PWA bookmarks never 404. */
+const RETIRED_APP_PATHS = [
+  'planner',
+  'assignments',
+  'calendar',
+  'smart-plan',
+  'quiz',
+  'quiz/:id',
+  'analytics',
+  'notes',
+  'quests',
+  'billing',
+  'admin',
+] as const
+
 /**
- * Route table. Feature pages are lazy-loaded so each area of the product is
- * its own chunk; the app shell stays tiny.
+ * Route table. Feature pages are lazy-loaded so each area stays its own chunk;
+ * the app shell stays tiny.
  */
 const routes: RouteObject[] = [
   {
@@ -31,19 +46,18 @@ const routes: RouteObject[] = [
       return { element: <TermsPage /> }
     },
   },
-
-  // Demo-mode simulated checkout (never used when Paystack is configured).
   {
-    path: '/checkout/mock',
+    path: '/u/:handle',
     lazy: async () => {
-      const { MockCheckoutPage } = await import('@/features/billing/mock-checkout-page')
-      return {
-        element: (
-          <RequireAuth>
-            <MockCheckoutPage />
-          </RequireAuth>
-        ),
-      }
+      const { PublicProfilePage } = await import('@/features/squad/public-profile-page')
+      return { element: <PublicProfilePage /> }
+    },
+  },
+  {
+    path: '/join/:code',
+    lazy: async () => {
+      const { SquadInvitePage } = await import('@/features/squad/squad-invite-page')
+      return { element: <SquadInvitePage /> }
     },
   },
 
@@ -146,27 +160,6 @@ const routes: RouteObject[] = [
         },
       },
       {
-        path: 'planner',
-        lazy: async () => {
-          const { PlannerPage } = await import('@/features/planner/planner-page')
-          return { element: <PlannerPage /> }
-        },
-      },
-      {
-        path: 'assignments',
-        lazy: async () => {
-          const { AssignmentsPage } = await import('@/features/assignments/assignments-page')
-          return { element: <AssignmentsPage /> }
-        },
-      },
-      {
-        path: 'calendar',
-        lazy: async () => {
-          const { CalendarPage } = await import('@/features/calendar/calendar-page')
-          return { element: <CalendarPage /> }
-        },
-      },
-      {
         path: 'focus',
         lazy: async () => {
           const { FocusPage } = await import('@/features/focus/focus-page')
@@ -174,53 +167,10 @@ const routes: RouteObject[] = [
         },
       },
       {
-        path: 'smart-plan',
-        lazy: async () => {
-          const { SmartPlanPage } = await import('@/features/ai/smart-plan-page')
-          return { element: <SmartPlanPage /> }
-        },
-      },
-      {
-        path: 'quiz',
-        lazy: async () => {
-          const { QuizLibraryPage } = await import('@/features/quiz/quiz-library-page')
-          return { element: <QuizLibraryPage /> }
-        },
-      },
-      {
-        // Dynamic, so it gets no page tour — TourProvider keys tours by path.
-        path: 'quiz/:id',
-        lazy: async () => {
-          const { QuizRunnerPage } = await import('@/features/quiz/quiz-runner-page')
-          return { element: <QuizRunnerPage /> }
-        },
-      },
-      {
-        path: 'analytics',
-        lazy: async () => {
-          const { AnalyticsPage } = await import('@/features/analytics/analytics-page')
-          return { element: <AnalyticsPage /> }
-        },
-      },
-      {
         path: 'habits',
         lazy: async () => {
           const { HabitsPage } = await import('@/features/habits/habits-page')
           return { element: <HabitsPage /> }
-        },
-      },
-      {
-        path: 'notes',
-        lazy: async () => {
-          const { NotesPage } = await import('@/features/notes/notes-page')
-          return { element: <NotesPage /> }
-        },
-      },
-      {
-        path: 'quests',
-        lazy: async () => {
-          const { QuestsPage } = await import('@/features/quests/quests-page')
-          return { element: <QuestsPage /> }
         },
       },
       {
@@ -238,23 +188,10 @@ const routes: RouteObject[] = [
         },
       },
       {
-        path: 'billing',
+        path: 'profile',
         lazy: async () => {
-          const { BillingPage } = await import('@/features/billing/billing-page')
-          return { element: <BillingPage /> }
-        },
-      },
-      {
-        path: 'admin',
-        lazy: async () => {
-          const { AdminPage } = await import('@/features/admin/admin-page')
-          return {
-            element: (
-              <RequireAdmin>
-                <AdminPage />
-              </RequireAdmin>
-            ),
-          }
+          const { MyProfilePage } = await import('@/features/profile/my-profile-page')
+          return { element: <MyProfilePage /> }
         },
       },
       {
@@ -264,6 +201,10 @@ const routes: RouteObject[] = [
           return { element: <SettingsPage /> }
         },
       },
+      ...RETIRED_APP_PATHS.map((path) => ({
+        path,
+        element: <Navigate to="/app" replace />,
+      })),
     ],
   },
 
@@ -272,10 +213,6 @@ const routes: RouteObject[] = [
 
 export const router = createBrowserRouter([
   {
-    // Pathless root. Every feature page is code-split, so React Router needs a
-    // HydrateFallback here (it warns on each load without one) and an
-    // errorElement — route errors never reach the top-level <ErrorBoundary>,
-    // because the router catches them first and renders its own screen.
     hydrateFallbackElement: <RouteFallback />,
     errorElement: <RouteError />,
     children: routes,

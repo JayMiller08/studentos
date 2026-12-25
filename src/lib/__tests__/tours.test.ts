@@ -13,21 +13,12 @@ describe('the tour registry', () => {
     // Nav is the promise: anything a user can click to should introduce itself.
     const navPaths = [
       '/app',
-      '/app/planner',
-      '/app/assignments',
-      '/app/calendar',
       '/app/focus',
-      '/app/quiz',
-      '/app/smart-plan',
-      '/app/analytics',
       '/app/habits',
-      '/app/notes',
-      '/app/quests',
       '/app/squad',
       '/app/achievements',
-      '/app/billing',
+      '/app/profile',
       '/app/settings',
-      '/app/admin',
     ]
     for (const path of navPaths) {
       expect(tourForPath(path), `no tour registered for ${path}`).not.toBeNull()
@@ -58,7 +49,7 @@ describe('tourForPath', () => {
   })
 
   it('ignores a trailing slash', () => {
-    expect(tourForPath('/app/notes/')?.id).toBe('notes')
+    expect(tourForPath('/app/habits/')?.id).toBe('habits')
   })
 
   it('returns null for routes outside the app shell', () => {

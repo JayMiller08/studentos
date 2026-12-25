@@ -1,0 +1,26 @@
+
+name: Reminders Cron
+
+on:
+  schedule:
+    # Runs hourly so users receive habit & streak-at-risk alerts in their local timezone.
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+jobs:
+  send-reminders:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Trigger send-reminders Edge Function
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "SUPABASE_URL or CRON_SECRET not configured; skipping."
+            exit 0
+          fi
+          curl --fail-with-body -sS -X POST \
+            "$SUPABASE_URL/functions/v1/send-reminders" \
+            -H "x-cron-secret: $CRON_SECRET" \
+            -H "Content-Type: application/json"

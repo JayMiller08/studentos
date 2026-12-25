@@ -1,11 +1,13 @@
-import { Loader2, LogIn, Users } from 'lucide-react'
+import { Loader2, LogIn, QrCode, Users } from 'lucide-react'
 import * as React from 'react'
+import { useAuth } from '@/app/providers/auth-provider'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SectionCard } from '@/components/ui/section-card'
 import { useCreateSquad, useJoinSquad } from '@/features/squad/hooks'
 import {
+  formatCode,
   handleProblem,
   nameProblem,
   normalizeCode,
@@ -49,17 +51,35 @@ function Problem({ text }: { text: string | null }) {
 }
 
 export function StartSquadForm() {
+  const { profile } = useAuth()
   const create = useCreateSquad()
   const id = React.useId()
   const [name, setName] = React.useState('')
-  const [handle, setHandle] = React.useState('')
+  const [handle, setHandle] = React.useState(profile?.handle ?? '')
+  const prefilledRef = React.useRef(Boolean(profile?.handle))
   const [problem, setProblem] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!prefilledRef.current && profile?.handle) {
+      prefilledRef.current = true
+      setHandle((current) => current || profile.handle || '')
+    }
+  }, [profile?.handle])
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
     const found = nameProblem(name) ?? handleProblem(handle)
     setProblem(found)
-    if (!found) create.mutate({ name, handle })
+    if (!found) {
+      create.mutate(
+        { name, handle },
+        {
+          onError: (error) => {
+            setProblem(error instanceof Error ? error.message : 'Unable to start squad.')
+          },
+        },
+      )
+    }
   }
 
   return (
@@ -92,12 +112,34 @@ export function StartSquadForm() {
   )
 }
 
-export function JoinSquadForm() {
+export function JoinSquadForm({
+  prefillCode,
+  onOpenScanner,
+}: {
+  prefillCode?: string | null
+  onOpenScanner?: () => void
+}) {
+  const { profile } = useAuth()
   const join = useJoinSquad()
   const id = React.useId()
-  const [code, setCode] = React.useState('')
-  const [handle, setHandle] = React.useState('')
+  const [code, setCode] = React.useState(() => (prefillCode ? formatCode(normalizeCode(prefillCode)) : ''))
+  const [handle, setHandle] = React.useState(profile?.handle ?? '')
+  const prefilledRef = React.useRef(Boolean(profile?.handle))
   const [problem, setProblem] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!prefilledRef.current && profile?.handle) {
+      prefilledRef.current = true
+      setHandle((current) => current || profile.handle || '')
+    }
+  }, [profile?.handle])
+
+  React.useEffect(() => {
+    if (prefillCode) {
+      setCode(formatCode(normalizeCode(prefillCode)))
+      setProblem(null)
+    }
+  }, [prefillCode])
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -107,14 +149,34 @@ export function JoinSquadForm() {
         ? handleProblem(handle)
         : `A code is ${SQUAD_CODE_LENGTH} letters and numbers.`
     setProblem(found)
-    if (!found) join.mutate({ code, handle })
+    if (!found) {
+      join.mutate(
+        { code, handle },
+        {
+          onError: (error) => {
+            setProblem(error instanceof Error ? error.message : 'Unable to join squad.')
+          },
+        },
+      )
+    }
   }
 
   return (
-    <SectionCard icon={LogIn} title="Join with a code" description="Ask someone in the squad for its code.">
+    <SectionCard
+      icon={LogIn}
+      title="Join with a code"
+      description="Ask someone in the squad for its code, or scan their QR code."
+    >
       <form onSubmit={submit} noValidate className="space-y-4">
         <div className="space-y-1.5">
-          <Label htmlFor={`${id}-code`}>Squad code</Label>
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor={`${id}-code`}>Squad code</Label>
+            {onOpenScanner ? (
+              <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onOpenScanner}>
+                <QrCode className="size-3.5" /> Scan QR code
+              </Button>
+            ) : null}
+          </div>
           <Input
             id={`${id}-code`}
             value={code}

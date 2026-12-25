@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as React from 'react'
 import { useAuth } from '@/app/providers/auth-provider'
-import { useAssignments } from '@/features/assignments/hooks'
-import { useCalendarEvents } from '@/features/calendar/hooks'
 import { useRealtimeTable } from '@/hooks/use-realtime'
+import { isWebPushConfigured } from '@/lib/env'
 import { queryKeys } from '@/lib/query-keys'
+import { todayKey } from '@/lib/utils'
+import { habitsService } from '@/services/habits-service'
 import { notificationsService } from '@/services/notifications-service'
+import { pushService } from '@/services/push-service'
 
 export function useNotifications() {
   const { user } = useAuth()
@@ -40,31 +42,54 @@ export function useNotificationActions() {
 }
 
 /**
- * Generates today's assignment/exam reminders once per app session,
- * after the underlying data has loaded.
+ * Generates today's habit & streak-at-risk reminders once per app session.
  */
 export function useReminderGeneration() {
   const { user, profile } = useAuth()
   const queryClient = useQueryClient()
-  const { data: assignments } = useAssignments()
-  const { data: events } = useCalendarEvents()
   const ranRef = React.useRef(false)
 
   React.useEffect(() => {
-    if (ranRef.current) return
-    if (!user || !profile || !assignments || !events) return
+    if (ranRef.current || !user || !profile) return
     ranRef.current = true
-    void notificationsService
-      .generateReminders(user.id, {
-        assignments,
-        events,
-        prefs: profile.notification_prefs,
-      })
+    const today = todayKey()
+    void Promise.all([
+      habitsService.list(user.id),
+      habitsService.listLogs(user.id, today, today),
+    ])
+      .then(([habits, habitLogs]) =>
+        notificationsService.generateReminders(user.id, {
+          profile,
+          habits,
+          habitLogs,
+          prefs: profile.notification_prefs,
+        }),
+      )
       .then((fresh) => {
         if (fresh.length > 0) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.notifications(user.id) })
         }
       })
       .catch((error) => console.error('[reminders]', error))
-  }, [user, profile, assignments, events, queryClient])
+  }, [user, profile, queryClient])
+}
+
+/**
+ * Keeps this device's Web Push subscription synced with Supabase whenever
+ * the user has push enabled and browser permission is already granted.
+ */
+export function usePushSubscriptionSync() {
+  const { user, profile } = useAuth()
+  const syncedUserRef = React.useRef<string | null>(null)
+  const pushEnabled = Boolean(profile?.notification_prefs?.push_enabled)
+
+  React.useEffect(() => {
+    if (!isWebPushConfigured || !user || !pushEnabled) return
+    if (syncedUserRef.current === user.id) return
+    syncedUserRef.current = user.id
+
+    void pushService.syncSubscriptionIfGranted().catch((error) => {
+      console.error('[push] failed to sync subscription', error)
+    })
+  }, [user, pushEnabled])
 }

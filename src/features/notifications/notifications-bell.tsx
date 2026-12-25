@@ -1,5 +1,5 @@
 import { formatDistanceToNow, parseISO } from 'date-fns'
-import { Bell, BookOpen, CheckCheck, Flame, GraduationCap, Info, PiggyBank, Timer, Trophy, X } from 'lucide-react'
+import { Bell, CheckCheck, Flame, Info, Repeat, Timer, Trophy, Users, X } from 'lucide-react'
 import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -14,13 +14,32 @@ import { cn } from '@/lib/utils'
 import type { NotificationKind } from '@/types/models'
 
 const KIND_ICON: Record<NotificationKind, typeof Bell> = {
-  assignment_due: BookOpen,
-  exam: GraduationCap,
-  habit: Flame,
-  budget: PiggyBank,
+  habit: Repeat,
   study: Timer,
+  streak: Flame,
+  squad: Users,
   achievement: Trophy,
   system: Info,
+  // Legacy kinds still readable from existing rows during Stage 1.
+  assignment_due: Info,
+  exam: Info,
+  budget: Info,
+}
+
+const SAFE_ACTION_PREFIXES = [
+  '/app',
+  '/app/focus',
+  '/app/habits',
+  '/app/squad',
+  '/app/achievements',
+  '/app/settings',
+]
+
+function sanitizeActionUrl(raw: string | null): string | null {
+  if (!raw) return null
+  const path = raw.split(/[?#]/)[0] ?? ''
+  if (SAFE_ACTION_PREFIXES.includes(path)) return raw
+  return '/app'
 }
 
 export function NotificationsBell() {
@@ -70,25 +89,26 @@ export function NotificationsBell() {
         <ScrollArea className="max-h-96">
           {notifications.length === 0 ? (
             <p className="text-muted-foreground px-3 py-8 text-center text-sm">
-              You're all caught up 🎉
+              You&apos;re all caught up 🎉
             </p>
           ) : (
             <ul>
               {notifications.slice(0, 20).map((notification) => {
-                const Icon = KIND_ICON[notification.kind]
+                const Icon = KIND_ICON[notification.kind] ?? Info
                 const unread = notification.read_at === null
+                const targetUrl = sanitizeActionUrl(notification.action_url)
                 return (
                   <li key={notification.id} className="group relative border-b last:border-b-0">
                     <button
                       type="button"
                       className={cn(
-                        'hover:bg-accent flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors',
+                        'hover:bg-accent flex w-full items-start gap-2.5 py-2.5 pr-9 pl-3 text-left transition-colors',
                         unread && 'bg-primary/4',
                       )}
                       onClick={() => {
                         if (unread) markRead.mutate(notification.id)
                         setOpen(false)
-                        if (notification.action_url) navigate(notification.action_url)
+                        if (targetUrl) navigate(targetUrl)
                       }}
                     >
                       <span
@@ -116,7 +136,7 @@ export function NotificationsBell() {
                     <button
                       type="button"
                       aria-label="Dismiss notification"
-                      className="text-muted-foreground hover:text-foreground absolute top-2 right-2 hidden group-hover:block"
+                      className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 absolute top-2 right-2 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
                       onClick={() => remove.mutate(notification.id)}
                     >
                       <X className="size-3.5" />

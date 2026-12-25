@@ -1,10 +1,14 @@
+import { addDays, startOfWeek } from 'date-fns'
+import { toDateKey } from '@/lib/utils'
+
 /**
- * Squads: the limits and the rules for names, handles and join codes.
+ * Squads: the limits and the rules for names, handles, join codes,
+ * live co-focus status, and accountability nudges.
  *
- * The database is the authority (migration 00020): every squad write is a
- * function that checks these again. This copy lets a form say what is wrong
- * before the request goes, and runs demo mode. `squads-sql.test.ts` holds the
- * two to the same numbers and the same sentences.
+ * The database is the authority (migrations 00020 & 00022): every squad write
+ * is a function that checks these again. This copy lets a form say what is
+ * wrong before the request goes, and runs demo mode. `squads-sql.test.ts` holds
+ * the two to the same numbers and the same sentences.
  */
 
 /** Below this a squad is still forming: it works, but asks for more members. */
@@ -18,6 +22,40 @@ export const SQUAD_CODE_LENGTH = 8
 
 /** Wrong join codes allowed per hour before joining is refused. */
 export const JOIN_FAILURES_PER_HOUR = 10
+
+/** Live focus statuses are treated as stale after this window without a heartbeat. */
+export const FOCUS_STATUS_STALE_MS = 2 * 60 * 1000
+
+/** Accountability nudge types (template-only, no free text, zero XP). */
+export type SquadNudgeKind = 'cheer' | 'focus_invite' | 'streak_nudge'
+
+export const NUDGE_TARGET_COOLDOWN_HOURS = 4
+export const NUDGE_DAILY_CAP = 6
+export const INVITE_DAILY_CAP = 10
+
+export const SQUAD_NUDGE_META: Record<
+  SquadNudgeKind,
+  { label: string; emoji: string; title: (sender: string) => string; body: string }
+> = {
+  cheer: {
+    label: 'Send a cheer',
+    emoji: '🎉',
+    title: (sender) => `${sender} cheered you on`,
+    body: 'Keep showing up — your squad sees the work.',
+  },
+  focus_invite: {
+    label: 'Invite to focus',
+    emoji: '⏱️',
+    title: (sender) => `${sender} invited you to focus`,
+    body: 'Jump into a Pomodoro or deep work session together.',
+  },
+  streak_nudge: {
+    label: 'Streak nudge',
+    emoji: '🔥',
+    title: (sender) => `${sender} sent a streak nudge`,
+    body: "Log a quick habit or focus block to keep today's streak alive.",
+  },
+}
 
 export const SQUAD_NAME_LENGTH = { min: 2, max: 40 } as const
 export const HANDLE_PATTERN = /^[A-Za-z0-9_]{3,20}$/
@@ -36,7 +74,37 @@ export const SQUAD_MESSAGES = {
   noSuchHandle: 'Nobody in your squad goes by that handle.',
   removeSelf: 'To go yourself, leave the squad.',
   handleTaken: (handle: string) => `Someone in that squad already goes by "${handle}". Pick another handle.`,
+  nudgeSelf: "You can't nudge yourself.",
+  nudgeCooldown: 'You already nudged them recently. Try again in a few hours.',
+  nudgeDailyCap: "You've sent all your nudges for today. Save the rest for tomorrow.",
+  invalidNudge: 'Pick a valid nudge.',
+  handleAlreadyTaken: 'That handle is already taken. Try another one.',
+  noUserWithHandle: 'No student has that handle. Double-check it and try again.',
+  inviteSelf: "You can't invite yourself.",
+  inviteAlreadyInSquad: "They're already in a squad.",
+  inviteAlreadyPending: (handle: string) => `An invite to @${handle} is already waiting.`,
+  inviteDailyCap: "You've sent too many invites today. Try again tomorrow.",
+  inviteNotFound: 'That invitation is no longer available.',
 } as const
+
+export interface StudyWeek {
+  /** Monday 00:00, local. */
+  start: Date
+  /** Next Monday 00:00 — exclusive. */
+  end: Date
+  /** yyyy-MM-dd of the Monday. */
+  key: string
+}
+
+/** The Monday–Sunday week window used for squad XP standings. */
+export function studyWeek(now: Date = new Date()): StudyWeek {
+  const start = startOfWeek(now, { weekStartsOn: 1 })
+  return {
+    start,
+    end: addDays(start, 7),
+    key: toDateKey(start),
+  }
+}
 
 /** A code as typed — any case, with dashes or spaces — as the database reads it. */
 export function normalizeCode(input: string): string {
