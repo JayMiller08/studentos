@@ -89,6 +89,41 @@ async function persistSubscription(subscription: PushSubscription): Promise<void
   }
 }
 
+const PUSH_PROMPT_SESSION_PREFIX = 'studentos.push-prompt.dismissed.'
+
+export function wasPushPromptDismissed(userId: string): boolean {
+  try {
+    return sessionStorage.getItem(`${PUSH_PROMPT_SESSION_PREFIX}${userId}`) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function markPushPromptDismissed(userId: string): void {
+  try {
+    sessionStorage.setItem(`${PUSH_PROMPT_SESSION_PREFIX}${userId}`, '1')
+  } catch {
+    // Blocked storage must not prevent dismissing the dialog.
+  }
+}
+
+export function clearPushPromptSession(userId?: string): void {
+  try {
+    if (userId) {
+      sessionStorage.removeItem(`${PUSH_PROMPT_SESSION_PREFIX}${userId}`)
+      return
+    }
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const key = sessionStorage.key(i)
+      if (key?.startsWith(PUSH_PROMPT_SESSION_PREFIX)) {
+        sessionStorage.removeItem(key)
+      }
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 export const pushService = {
   isConfigured: isWebPushConfigured,
 
