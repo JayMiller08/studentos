@@ -10,6 +10,7 @@ import { Logo } from '@/components/logo'
 import { LevelChip } from '@/components/ui/level-chip'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { NotificationsBell } from '@/features/notifications/notifications-bell'
+import { PushOptInDialog } from '@/features/notifications/push-opt-in-dialog'
 import { usePushSubscriptionSync, useReminderGeneration } from '@/features/notifications/hooks'
 import { InstallBanner } from '@/features/pwa/install-banner'
 import { ProductTour } from '@/features/tour/product-tour'
@@ -371,6 +372,7 @@ export function AppLayout() {
         <InstallBanner />
         <ProductTour />
         <WhatsNewDialog />
+        <PushOptInDialog />
       </div>
     </TourProvider>
   )

@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import * as React from 'react'
 import { authService, type AuthUser } from '@/services/auth-service'
 import { profileService } from '@/services/profile-service'
-import { pushService } from '@/services/push-service'
+import { clearPushPromptSession, pushService } from '@/services/push-service'
 import type { Profile } from '@/types/models'
 
 type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated'
@@ -105,8 +105,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   )
 
   const signOut = React.useCallback(async () => {
+    const outgoingId = userRef.current?.id
     loadSeqRef.current += 1
     userRef.current = null
+    clearPushPromptSession(outgoingId)
     await pushService.detachOnSignOut().catch(() => {})
     await authService.signOut()
     queryClient.clear()
