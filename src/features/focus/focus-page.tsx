@@ -23,7 +23,7 @@ import { useDeepWork } from '@/features/focus/use-deep-work'
 import { type PomodoroPhase, usePomodoro } from '@/features/focus/use-pomodoro'
 import { CoFocusBar } from '@/features/squad/co-focus-bar'
 import { useMySquad } from '@/features/squad/hooks'
-import { usePublishFocusPresence } from '@/features/squad/use-squad-presence'
+import { useSquadChannel } from '@/features/squad/use-squad-presence'
 import { computeFocusStats } from '@/services/focus-service'
 import { cn, formatMinutes } from '@/lib/utils'
 
@@ -239,26 +239,9 @@ export function FocusPage() {
     },
   })
 
-  // Live co-focus presence published to the user's squad while focusing.
-  const activePresence = React.useMemo(() => {
-    if (pomodoro.status === 'running' && pomodoro.phase === 'focus' && pomodoro.startedAtIso) {
-      return {
-        mode: 'pomodoro' as const,
-        startedAt: pomodoro.startedAtIso,
-        endsAt: pomodoro.endsAt ? new Date(pomodoro.endsAt).toISOString() : null,
-      }
-    }
-    if (deepWork.isRunning && deepWork.startedAtIso) {
-      return {
-        mode: 'deep_work' as const,
-        startedAt: deepWork.startedAtIso,
-        endsAt: null,
-      }
-    }
-    return null
-  }, [pomodoro.status, pomodoro.phase, pomodoro.startedAtIso, pomodoro.endsAt, deepWork.isRunning, deepWork.startedAtIso])
-
-  const { broadcastUpdate } = usePublishFocusPresence(squad.data?.id, activePresence)
+  // Live co-focus presence is published globally by AppLayout so navigating
+  // away from Focus Center keeps the user's running timer live for their squad.
+  const { broadcastUpdate } = useSquadChannel(squad.data?.id)
 
   function startPomodoro() {
     if (deepWork.isRunning) {

@@ -11,7 +11,12 @@ import { LevelChip } from '@/components/ui/level-chip'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { NotificationsBell } from '@/features/notifications/notifications-bell'
 import { PushOptInDialog } from '@/features/notifications/push-opt-in-dialog'
-import { usePushSubscriptionSync, useReminderGeneration } from '@/features/notifications/hooks'
+import {
+  useLiveSquadNotificationToasts,
+  usePushSubscriptionSync,
+  useReminderGeneration,
+} from '@/features/notifications/hooks'
+import { useGlobalFocusPresence } from '@/features/squad/use-squad-presence'
 import { InstallBanner } from '@/features/pwa/install-banner'
 import { ProductTour } from '@/features/tour/product-tour'
 import { TourButton } from '@/features/tour/tour-button'
@@ -293,6 +298,10 @@ export function AppLayout() {
   useReminderGeneration()
   // Keeps this device's Web Push subscription synced when permission is granted.
   usePushSubscriptionSync()
+  // Keeps live co-focus presence published while a timer runs on any page.
+  useGlobalFocusPresence()
+  // Surfaces newly arriving squad/friend/focus notifications as live toasts.
+  useLiveSquadNotificationToasts()
 
   return (
     <TourProvider>

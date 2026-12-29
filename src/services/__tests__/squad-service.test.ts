@@ -266,6 +266,122 @@ describe('bidirectional invitations & public handles (demo mode)', () => {
     expect(await squadService.invitations(B)).toEqual([])
   })
 
+  it('notifies the inviter when a squad invite is accepted and auto-connects them as friends', async () => {
+    const { squadService, localDb } = await demo()
+    const { profileService } = await import('@/services/profile-service')
+    const { friendsService } = await import('@/services/friends-service')
+
+    await profileService.setHandle(A, 'ayanda')
+    await profileService.setHandle(B, 'bongani')
+    await squadService.create(A, 'Focus Crew', 'ayanda')
+
+    const invite = (await squadService.sendInvite(A, 'bongani'))!
+    const inviteeNotifs = localDb.list<{ id: string; created_at: string; updated_at: string; title: string }>(
+      'notifications',
+      { filters: [{ column: 'user_id', op: 'eq', value: B }] },
+    )
+    expect(inviteeNotifs).toHaveLength(1)
+    expect(inviteeNotifs[0]?.title).toContain('@ayanda invited you to Focus Crew')
+
+    await squadService.respondInvite(B, invite.id, 'accept')
+
+    // Inviter receives acceptance notification
+    const inviterNotifs = localDb.list<{ id: string; created_at: string; updated_at: string; title: string; action_url: string }>(
+      'notifications',
+      { filters: [{ column: 'user_id', op: 'eq', value: A }] },
+    )
+    expect(inviterNotifs).toHaveLength(1)
+    expect(inviterNotifs[0]?.title).toContain('@bongani accepted your squad invite')
+    expect(inviterNotifs[0]?.action_url).toBe('/app/squad')
+
+    // Both users are now connected as friends
+    expect((await friendsService.list(A)).map((f) => f.handle)).toEqual(['bongani'])
+    expect((await friendsService.list(B)).map((f) => f.handle)).toEqual(['ayanda'])
+  })
+
+  it('notifies squadmates when a member starts focusing, deduplicates heartbeats, and respects prefs', async () => {
+    const { squadService, localDb } = await demo()
+    const { joinCode } = await squadService.create(A, 'Focus Crew', 'ayanda')
+    await squadService.join(B, joinCode, 'bongani')
+    await squadService.join(C, joinCode, 'chloe')
+
+    // C opts out of squad notifications
+    localDb.update('profiles', C, {
+      notification_prefs: {
+        habits: true,
+        study_reminders: true,
+        streaks: true,
+        squads: false,
+        share_focus_status: true,
+        email_digest: false,
+        push_enabled: false,
+      },
+    })
+
+    const startedAt = new Date().toISOString()
+    await squadService.setFocusStatus(B, {
+      mode: 'pomodoro',
+      startedAt,
+      endsAt: new Date(Date.now() + 25 * 60_000).toISOString(),
+    })
+
+    // A receives focus notification, B (sender) does not, C (opted out) does not
+    const notifsA = localDb.list<{ id: string; created_at: string; updated_at: string; title: string; action_url: string }>(
+      'notifications',
+      { filters: [{ column: 'user_id', op: 'eq', value: A }] },
+    )
+    expect(notifsA).toHaveLength(1)
+    expect(notifsA[0]?.title).toBe('@bongani started a Pomodoro')
+    expect(notifsA[0]?.action_url).toBe('/app/focus')
+
+    expect(
+      localDb.list('notifications', { filters: [{ column: 'user_id', op: 'eq', value: B }] }),
+    ).toHaveLength(0)
+    expect(
+      localDb.list('notifications', { filters: [{ column: 'user_id', op: 'eq', value: C }] }),
+    ).toHaveLength(0)
+
+    // 45s heartbeat of the same session must NOT send a duplicate notification
+    await squadService.setFocusStatus(B, {
+      mode: 'pomodoro',
+      startedAt,
+      endsAt: new Date(Date.now() + 24 * 60_000).toISOString(),
+    })
+    expect(
+      localDb.list('notifications', { filters: [{ column: 'user_id', op: 'eq', value: A }] }),
+    ).toHaveLength(1)
+
+    // Stopping and immediately starting within the 15-minute cooldown must NOT spam
+    await squadService.setFocusStatus(B, null)
+    await squadService.setFocusStatus(B, {
+      mode: 'deep_work',
+      startedAt: new Date(Date.now() + 5_000).toISOString(),
+    })
+    expect(
+      localDb.list('notifications', { filters: [{ column: 'user_id', op: 'eq', value: A }] }),
+    ).toHaveLength(1)
+
+    // Respecting caller's share_focus_status: false sends zero notifications
+    localDb.update('profiles', A, {
+      notification_prefs: {
+        habits: true,
+        study_reminders: true,
+        streaks: true,
+        squads: true,
+        share_focus_status: false,
+        email_digest: false,
+        push_enabled: false,
+      },
+    })
+    await squadService.setFocusStatus(A, {
+      mode: 'deep_work',
+      startedAt: new Date().toISOString(),
+    })
+    expect(
+      localDb.list('notifications', { filters: [{ column: 'user_id', op: 'eq', value: B }] }),
+    ).toHaveLength(0)
+  })
+
   it('supports declining and cancelling pending invitations', async () => {
     const { squadService } = await demo()
     const { profileService } = await import('@/services/profile-service')

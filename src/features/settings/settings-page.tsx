@@ -79,7 +79,11 @@ type ProfileValues = z.infer<typeof profileSchema>
 const NOTIFICATION_OPTIONS: Array<{ key: keyof NotificationPrefs; label: string; description: string }> = [
   { key: 'habits', label: 'Habit reminders', description: 'Daily nudges for habits still unchecked today' },
   { key: 'streaks', label: 'Streak-at-risk alerts', description: 'Evening reminder when your streak needs activity today' },
-  { key: 'squads', label: 'Squad nudges', description: 'Cheers, focus invites, and streak nudges from your squad' },
+  {
+    key: 'squads',
+    label: 'Squad & friend alerts',
+    description: 'Live focus alerts when squadmates start focusing, friend requests, squad invites, and nudges',
+  },
   { key: 'share_focus_status', label: 'Share live focus status', description: 'Let your squad see when you are in a Pomodoro or Deep Work block' },
   { key: 'study_reminders', label: 'Focus reminders', description: 'Helpful prompts to start a focus session' },
   { key: 'email_digest', label: 'Weekly email digest', description: 'Optional weekly summary when email delivery is enabled' },

@@ -6,6 +6,13 @@ import { Aurora } from '@/components/aurora'
 import { Logo } from '@/components/logo'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  useCancelFriendRequest,
+  useFriendStatus,
+  useRemoveFriend,
+  useRespondFriendRequest,
+  useSendFriendRequest,
+} from '@/features/friends/hooks'
 import { useSendProfileKudos } from '@/features/profile/hooks'
 import { SocialProfileView } from '@/features/profile/social-profile-view'
 import {
@@ -28,12 +35,27 @@ export function PublicProfilePage() {
   const sendInvite = useSendSquadInvite()
   const sendNudge = useSendSquadNudge()
   const sendKudos = useSendProfileKudos(profileQuery.data?.handle ?? handle)
+  const friendStatusQuery = useFriendStatus(
+    profileQuery.data?.handle ?? handle,
+    status === 'authenticated' && !profileQuery.data?.isMe,
+  )
+  const sendFriendRequest = useSendFriendRequest()
+  const respondFriendRequest = useRespondFriendRequest()
+  const cancelFriendRequest = useCancelFriendRequest()
+  const removeFriend = useRemoveFriend()
 
   const [inviteError, setInviteError] = React.useState<string | null>(null)
   const [invited, setInvited] = React.useState(false)
 
   const isAuthenticated = status === 'authenticated'
   const data = profileQuery.data
+  const friendStatus = friendStatusQuery.data?.relationship ?? 'none'
+  const friendshipId = friendStatusQuery.data?.friendshipId ?? null
+  const friendActionPending =
+    sendFriendRequest.isPending ||
+    respondFriendRequest.isPending ||
+    cancelFriendRequest.isPending ||
+    removeFriend.isPending
 
   function rememberAndAuth() {
     setPendingRedirect(`${location.pathname}${location.search}`)
@@ -125,10 +147,33 @@ export function PublicProfilePage() {
             inviteError={inviteError}
             kudosPending={sendKudos.isPending}
             nudgePending={sendNudge.isPending}
+            friendStatus={friendStatus}
+            friendActionPending={friendActionPending}
             onCustomize={data.isMe ? () => navigate('/app/profile') : undefined}
             onSendKudos={react}
             onInvite={invite}
             onNudge={nudge}
+            onAddFriend={
+              data.handle && !data.isMe
+                ? () => sendFriendRequest.mutate(data.handle)
+                : undefined
+            }
+            onAcceptFriend={
+              friendshipId
+                ? () => respondFriendRequest.mutate({ friendshipId, action: 'accept' })
+                : undefined
+            }
+            onDeclineFriend={
+              friendshipId
+                ? () => respondFriendRequest.mutate({ friendshipId, action: 'decline' })
+                : undefined
+            }
+            onCancelFriend={
+              friendshipId ? () => cancelFriendRequest.mutate(friendshipId) : undefined
+            }
+            onRemoveFriend={
+              friendshipId ? () => removeFriend.mutate(friendshipId) : undefined
+            }
             onRequireAuth={rememberAndAuth}
           />
         )}

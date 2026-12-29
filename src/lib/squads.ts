@@ -26,12 +26,16 @@ export const JOIN_FAILURES_PER_HOUR = 10
 /** Live focus statuses are treated as stale after this window without a heartbeat. */
 export const FOCUS_STATUS_STALE_MS = 2 * 60 * 1000
 
+/** Minimum minutes between focus-started notifications sent to squadmates per member. */
+export const FOCUS_NOTIFY_COOLDOWN_MINUTES = 15
+
 /** Accountability nudge types (template-only, no free text, zero XP). */
 export type SquadNudgeKind = 'cheer' | 'focus_invite' | 'streak_nudge'
 
 export const NUDGE_TARGET_COOLDOWN_HOURS = 4
 export const NUDGE_DAILY_CAP = 6
 export const INVITE_DAILY_CAP = 10
+export const FRIEND_REQUEST_DAILY_CAP = 20
 
 export const SQUAD_NUDGE_META: Record<
   SquadNudgeKind,
@@ -85,6 +89,16 @@ export const SQUAD_MESSAGES = {
   inviteAlreadyPending: (handle: string) => `An invite to @${handle} is already waiting.`,
   inviteDailyCap: "You've sent too many invites today. Try again tomorrow.",
   inviteNotFound: 'That invitation is no longer available.',
+} as const
+
+export const FRIEND_MESSAGES = {
+  claimHandleFirst: 'Claim a @handle on your profile before adding friends.',
+  addSelf: "You can't add yourself as a friend.",
+  alreadyFriends: (handle: string) => `You're already friends with @${handle}.`,
+  alreadyPending: (handle: string) => `A friend request to @${handle} is already pending.`,
+  dailyCap: "You've sent too many friend requests today. Try again tomorrow.",
+  requestNotFound: 'That friend request is no longer available.',
+  friendNotFound: 'That friend is no longer in your list.',
 } as const
 
 export interface StudyWeek {

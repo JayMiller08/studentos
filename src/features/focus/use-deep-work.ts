@@ -54,6 +54,9 @@ export function useDeepWork(userId?: string) {
     } catch {
       // Blocked or full storage must not crash the running timer.
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('studentos:focus-timer-change'))
+    }
   }, [state, userId])
 
   React.useEffect(() => {

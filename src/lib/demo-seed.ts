@@ -9,6 +9,7 @@ const SQUAD_FLAG = 'studentos.demo.seeded.squad.v2'
 const PEERS_FLAG = 'studentos.demo.seeded.peers.v1'
 const SOCIAL_PROFILES_FLAG = 'studentos.demo.seeded.social.v1'
 const HIDDEN_BADGES_FLAG = 'studentos.demo.seeded.hidden_badges.v1'
+const FRIENDS_FLAG = 'studentos.demo.seeded.friends.v1'
 
 function readFlag(key: string): boolean {
   try {
@@ -41,6 +42,7 @@ export function ensureDemoSeed(userId: string): void {
   seedPeerProfiles()
   seedSocialProfiles(userId)
   seedHiddenBadges(userId)
+  seedFriends(userId)
 }
 
 function seedCore(userId: string): void {
@@ -490,4 +492,34 @@ function seedHiddenBadges(userId: string): void {
   grant(userId, 'night-owl', 3)
   grant(userId, 'squad-founder', 20)
   grant('demo-peer-thandi', 'pomodoro-hat-trick', 5)
+}
+
+function seedFriends(userId: string): void {
+  if (readFlag(FRIENDS_FLAG)) return
+  writeFlag(FRIENDS_FLAG)
+
+  if (localDb.list('friendships').length > 0) return
+
+  const now = new Date()
+  localDb.insert('friendships', {
+    requester_user_id: userId,
+    addressee_user_id: 'demo-peer-thandi',
+    status: 'accepted',
+    created_at: subDays(now, 16).toISOString(),
+    responded_at: subDays(now, 16).toISOString(),
+  })
+  localDb.insert('friendships', {
+    requester_user_id: 'demo-peer-lebo',
+    addressee_user_id: userId,
+    status: 'accepted',
+    created_at: subDays(now, 12).toISOString(),
+    responded_at: subDays(now, 12).toISOString(),
+  })
+  localDb.insert('friendships', {
+    requester_user_id: 'demo-peer-zola',
+    addressee_user_id: userId,
+    status: 'pending',
+    created_at: subDays(now, 1).toISOString(),
+    responded_at: null,
+  })
 }

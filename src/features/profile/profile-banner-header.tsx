@@ -1,6 +1,8 @@
 import { format, parseISO } from 'date-fns'
 import {
   Calendar,
+  Check,
+  Clock,
   Eye,
   EyeOff,
   Flame,
@@ -8,7 +10,10 @@ import {
   Pencil,
   Send,
   Share2,
+  UserCheck,
+  UserMinus,
   UserPlus,
+  X,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
@@ -26,6 +31,7 @@ import { getBannerTheme, streakTier } from '@/lib/profile-social'
 import { SQUAD_NUDGE_META, type SquadNudgeKind } from '@/lib/squads'
 import { cn } from '@/lib/utils'
 import { levelProgress } from '@/services/gamification-service'
+import type { FriendStatusKind } from '@/services/friends-service'
 import type { PublicProfilePreview } from '@/services/squad-service'
 
 const GOAL_MAP = new Map(GOAL_OPTIONS.map((g) => [g.id, g]))
@@ -40,6 +46,8 @@ export interface ProfileBannerHeaderProps {
   invited?: boolean
   invitePending?: boolean
   nudgePending?: boolean
+  friendStatus?: FriendStatusKind
+  friendActionPending?: boolean
   previewAsVisitor?: boolean
   onTogglePreview?: () => void
   onCustomize?: () => void
@@ -47,6 +55,11 @@ export interface ProfileBannerHeaderProps {
   onOpenShare?: () => void
   onInvite?: () => void
   onNudge?: (kind: SquadNudgeKind) => void
+  onAddFriend?: () => void
+  onAcceptFriend?: () => void
+  onDeclineFriend?: () => void
+  onCancelFriend?: () => void
+  onRemoveFriend?: () => void
   onRequireAuth?: () => void
   inviteError?: string | null
 }
@@ -60,6 +73,8 @@ export function ProfileBannerHeader({
   invited = false,
   invitePending = false,
   nudgePending = false,
+  friendStatus = 'none',
+  friendActionPending = false,
   previewAsVisitor = false,
   onTogglePreview,
   onCustomize,
@@ -67,6 +82,11 @@ export function ProfileBannerHeader({
   onOpenShare,
   onInvite,
   onNudge,
+  onAddFriend,
+  onAcceptFriend,
+  onDeclineFriend,
+  onCancelFriend,
+  onRemoveFriend,
   onRequireAuth,
   inviteError,
 }: ProfileBannerHeaderProps) {
@@ -212,6 +232,64 @@ export function ProfileBannerHeader({
                   >
                     {invitePending ? <Loader2 className="animate-spin" /> : <UserPlus />}
                     {invited ? 'Invited' : `Invite to ${mySquadName}`}
+                  </Button>
+                ) : null}
+                {friendStatus === 'incoming' && onAcceptFriend && onDeclineFriend ? (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={friendActionPending}
+                      onClick={onAcceptFriend}
+                    >
+                      {friendActionPending ? <Loader2 className="animate-spin" /> : <Check />}
+                      Accept friend
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={friendActionPending}
+                      onClick={onDeclineFriend}
+                    >
+                      <X /> Decline
+                    </Button>
+                  </>
+                ) : friendStatus === 'friend' ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="secondary" size="sm" disabled={friendActionPending}>
+                        <UserCheck /> Friends
+                      </Button>
+                    </DropdownMenuTrigger>
+                    {onRemoveFriend ? (
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem variant="destructive" onSelect={onRemoveFriend}>
+                          <UserMinus /> Remove friend
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    ) : null}
+                  </DropdownMenu>
+                ) : friendStatus === 'outgoing' ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={friendActionPending || !onCancelFriend}
+                    onClick={onCancelFriend}
+                  >
+                    <Clock /> Request sent
+                  </Button>
+                ) : onAddFriend ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={friendActionPending}
+                    onClick={onAddFriend}
+                  >
+                    {friendActionPending ? <Loader2 className="animate-spin" /> : <UserPlus />}
+                    Add friend
                   </Button>
                 ) : null}
                 {onOpenShare ? (
