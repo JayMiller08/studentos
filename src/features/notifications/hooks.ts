@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as React from 'react'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
 import { useAuth } from '@/app/providers/auth-provider'
 import { useRealtimeTable } from '@/hooks/use-realtime'
 import { isWebPushConfigured } from '@/lib/env'
@@ -8,6 +10,23 @@ import { todayKey } from '@/lib/utils'
 import { habitsService } from '@/services/habits-service'
 import { notificationsService } from '@/services/notifications-service'
 import { pushService } from '@/services/push-service'
+
+const SAFE_ACTION_PREFIXES = [
+  '/app',
+  '/app/focus',
+  '/app/habits',
+  '/app/squad',
+  '/app/achievements',
+  '/app/profile',
+  '/app/settings',
+]
+
+export function sanitizeNotificationActionUrl(raw: string | null): string | null {
+  if (!raw) return null
+  const path = raw.split(/[?#]/)[0] ?? ''
+  if (SAFE_ACTION_PREFIXES.includes(path)) return raw
+  return '/app'
+}
 
 export function useNotifications() {
   const { user } = useAuth()
@@ -92,4 +111,60 @@ export function usePushSubscriptionSync() {
       console.error('[push] failed to sync subscription', error)
     })
   }, [user, pushEnabled])
+}
+
+/**
+ * Surfaces newly arriving live squad/friend/focus notifications as in-app toasts
+ * and immediately refreshes squad & friend queries so standings, CoFocusBar,
+ * and pending requests stay in sync without requiring a manual reload.
+ */
+export function useLiveSquadNotificationToasts() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { data: notifications, isSuccess } = useNotifications()
+  const seenIdsRef = React.useRef<Set<string> | null>(null)
+  const seenUserIdRef = React.useRef<string | null>(null)
+
+  React.useEffect(() => {
+    if (!user?.id) {
+      seenIdsRef.current = null
+      seenUserIdRef.current = null
+      return
+    }
+    if (seenUserIdRef.current !== user.id) {
+      seenIdsRef.current = null
+      seenUserIdRef.current = user.id
+    }
+    if (!isSuccess || !notifications) return
+
+    if (seenIdsRef.current === null) {
+      seenIdsRef.current = new Set(notifications.map((n) => n.id))
+      return
+    }
+
+    const freshSquad = notifications.filter(
+      (n) => !seenIdsRef.current!.has(n.id) && n.read_at === null && n.kind === 'squad',
+    )
+    for (const n of notifications) seenIdsRef.current.add(n.id)
+
+    if (freshSquad.length === 0) return
+
+    void queryClient.invalidateQueries({ queryKey: queryKeys.squad(user.id) })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user.id) })
+
+    for (const item of freshSquad.slice(0, 2)) {
+      const target = sanitizeNotificationActionUrl(item.action_url)
+      toast.info(item.title, {
+        id: `live-notif-${item.id}`,
+        description: item.body ?? undefined,
+        action: target
+          ? {
+              label: 'Open',
+              onClick: () => navigate(target),
+            }
+          : undefined,
+      })
+    }
+  }, [user?.id, isSuccess, notifications, queryClient, navigate])
 }

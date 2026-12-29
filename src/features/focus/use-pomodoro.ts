@@ -77,6 +77,9 @@ function writeStorage(key: string, value: unknown): void {
   } catch {
     // Blocked or full storage must never crash the running timer.
   }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('studentos:focus-timer-change'))
+  }
 }
 
 function phaseMinutes(phase: PomodoroPhase, settings: PomodoroSettings): number {

@@ -14,6 +14,7 @@ import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion'
 import { formatFocusHours } from '@/lib/profile-social'
 import type { SquadNudgeKind } from '@/lib/squads'
 import { levelProgress } from '@/services/gamification-service'
+import type { FriendStatusKind } from '@/services/friends-service'
 import type { PublicProfilePreview } from '@/services/squad-service'
 import type { ProfileKudosKind } from '@/types/models'
 
@@ -29,12 +30,20 @@ export interface SocialProfileViewProps {
   inviteError?: string | null
   kudosPending?: boolean
   nudgePending?: boolean
+  friendStatus?: FriendStatusKind
+  friendActionPending?: boolean
+  friendsSection?: React.ReactNode
   onTogglePreview?: () => void
   onCustomize?: (tab?: 'identity' | 'status' | 'showcase') => void
   onEditHandle?: () => void
   onSendKudos?: (kind: ProfileKudosKind) => void
   onInvite?: () => void
   onNudge?: (kind: SquadNudgeKind) => void
+  onAddFriend?: () => void
+  onAcceptFriend?: () => void
+  onDeclineFriend?: () => void
+  onCancelFriend?: () => void
+  onRemoveFriend?: () => void
   onRequireAuth?: () => void
 }
 
@@ -55,12 +64,20 @@ export function SocialProfileView({
   inviteError = null,
   kudosPending = false,
   nudgePending = false,
+  friendStatus = 'none',
+  friendActionPending = false,
+  friendsSection,
   onTogglePreview,
   onCustomize,
   onEditHandle,
   onSendKudos,
   onInvite,
   onNudge,
+  onAddFriend,
+  onAcceptFriend,
+  onDeclineFriend,
+  onCancelFriend,
+  onRemoveFriend,
   onRequireAuth,
 }: SocialProfileViewProps) {
   const reducedMotion = usePrefersReducedMotion()
@@ -97,6 +114,8 @@ export function SocialProfileView({
           invited={invited}
           invitePending={invitePending}
           nudgePending={nudgePending}
+          friendStatus={friendStatus}
+          friendActionPending={friendActionPending}
           previewAsVisitor={previewAsVisitor}
           onTogglePreview={onTogglePreview}
           onCustomize={onCustomize ? () => onCustomize('identity') : undefined}
@@ -104,6 +123,11 @@ export function SocialProfileView({
           onOpenShare={() => setShareOpen(true)}
           onInvite={onInvite}
           onNudge={onNudge}
+          onAddFriend={onAddFriend}
+          onAcceptFriend={onAcceptFriend}
+          onDeclineFriend={onDeclineFriend}
+          onCancelFriend={onCancelFriend}
+          onRemoveFriend={onRemoveFriend}
           onRequireAuth={onRequireAuth}
           inviteError={inviteError}
         />
@@ -199,6 +223,8 @@ export function SocialProfileView({
         </div>
 
         <div className="space-y-4 lg:col-span-4">
+          {effectiveOwnerView ? friendsSection : null}
+
           <ProfileSquadCard
             inSquad={data.inSquad}
             squadName={data.squadName}

@@ -12,6 +12,7 @@ import { CardSkeleton } from '@/components/ui/page-skeleton'
 import { useAchievements } from '@/features/gamification/hooks'
 import { CustomizeProfileDialog } from '@/features/profile/customize-profile-dialog'
 import { EditHandleDialog } from '@/features/profile/edit-handle-dialog'
+import { ProfileFriendsCard } from '@/features/profile/profile-friends-card'
 import { SocialProfileView } from '@/features/profile/social-profile-view'
 import { useMySquad, usePublicProfile, useSetProfileHandle, useSquadBoard } from '@/features/squad/hooks'
 import { activityLevel, normalizeBannerTheme, normalizeVisibility } from '@/lib/profile-social'
@@ -245,6 +246,7 @@ export function MyProfilePage() {
           isAuthenticated
           hasHandle={Boolean(handle)}
           previewAsVisitor={previewAsVisitor}
+          friendsSection={<ProfileFriendsCard hasHandle={Boolean(handle)} />}
           onTogglePreview={() => setPreviewAsVisitor((prev) => !prev)}
           onCustomize={openCustomize}
           onEditHandle={() => setEditHandleOpen(true)}

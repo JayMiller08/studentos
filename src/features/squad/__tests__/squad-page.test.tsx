@@ -4,6 +4,7 @@ import * as React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { FriendEntry } from '@/services/friends-service'
 import type {
   MySquad,
   SquadInvitation,
@@ -29,6 +30,7 @@ const state = {
   quests: null as SquadQuestsBoard | null,
   activity: [] as SquadNudge[],
   invitations: [] as SquadInvitation[],
+  friends: [] as FriendEntry[],
   create: vi.fn(),
   join: vi.fn(),
   remove: vi.fn(),
@@ -38,6 +40,8 @@ const state = {
   sendInvite: vi.fn(),
   respondInvite: vi.fn(),
   cancelInvite: vi.fn(),
+  sendFriendRequest: vi.fn(),
+  respondFriendRequest: vi.fn(),
   setHandle: vi.fn(),
 }
 
@@ -75,9 +79,16 @@ vi.mock('@/features/squad/hooks', () => ({
   useSetProfileHandle: () => mutation(state.setHandle),
 }))
 
+vi.mock('@/features/friends/hooks', () => ({
+  useMyFriends: () => ({ data: state.friends, isLoading: false, isError: false }),
+  useSendFriendRequest: () => mutation(state.sendFriendRequest),
+  useRespondFriendRequest: () => mutation(state.respondFriendRequest),
+}))
+
 vi.mock('@/features/squad/use-squad-presence', () => ({
   useSquadChannel: () => ({ broadcastUpdate: vi.fn() }),
   usePublishFocusPresence: () => ({ broadcastUpdate: vi.fn() }),
+  useGlobalFocusPresence: () => ({ broadcastUpdate: vi.fn() }),
 }))
 
 const { SquadPage } = await import('@/features/squad/squad-page')
@@ -105,6 +116,7 @@ beforeEach(() => {
   state.quests = null
   state.activity = []
   state.invitations = []
+  state.friends = []
   state.create.mockReset()
   state.join.mockReset()
   state.remove.mockReset()
@@ -114,6 +126,8 @@ beforeEach(() => {
   state.sendInvite.mockReset()
   state.respondInvite.mockReset()
   state.cancelInvite.mockReset()
+  state.sendFriendRequest.mockReset()
+  state.respondFriendRequest.mockReset()
   state.setHandle.mockReset()
 })
 
@@ -543,5 +557,39 @@ describe('regression guards', () => {
       'Lock In Crew',
       expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
     )
+  })
+
+  it('shows incoming friend requests on the Squad page with one-tap Accept and Decline', () => {
+    state.profile = { ...state.profile, handle: 'night_owl' }
+    state.friends = [
+      {
+        friendshipId: 'fr-1',
+        relationship: 'incoming',
+        handle: 'zola_dev',
+        level: 4,
+        streak: 6,
+        inSquad: false,
+        squadName: null,
+        isFocusing: false,
+        focusMode: null,
+        avatarUrl: null,
+        avatarPreset: null,
+        createdAt: new Date().toISOString(),
+        respondedAt: null,
+      },
+    ]
+    const element = render(<SquadPage />)
+    expect(element.textContent).toContain('Friend requests')
+    expect(element.textContent).toContain('@zola_dev')
+    submit(element, 'Accept')
+    expect(state.respondFriendRequest).toHaveBeenCalledWith({
+      friendshipId: 'fr-1',
+      action: 'accept',
+    })
+    submit(element, 'Decline')
+    expect(state.respondFriendRequest).toHaveBeenCalledWith({
+      friendshipId: 'fr-1',
+      action: 'decline',
+    })
   })
 })

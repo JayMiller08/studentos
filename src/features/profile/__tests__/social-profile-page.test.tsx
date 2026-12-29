@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import type { FriendEntry, FriendStatusResult } from '@/services/friends-service'
 import type { MySquad, PublicProfilePreview } from '@/services/squad-service'
 import type { Profile } from '@/types/models'
 
@@ -14,9 +15,15 @@ const mockState = {
   profile: null as Profile | null,
   publicProfile: null as PublicProfilePreview | null,
   mySquad: null as MySquad | null,
+  friends: [] as FriendEntry[],
+  friendStatus: { relationship: 'none', friendshipId: null } as FriendStatusResult,
   sendKudos: vi.fn(),
   sendNudge: vi.fn(),
   sendInvite: vi.fn(),
+  sendFriendRequest: vi.fn(),
+  respondFriendRequest: vi.fn(),
+  cancelFriendRequest: vi.fn(),
+  removeFriend: vi.fn(),
   updateProfile: vi.fn(),
   setHandle: vi.fn(),
 }
@@ -38,9 +45,19 @@ vi.mock('@/features/squad/hooks', () => ({
   usePublicProfile: () => ({ data: mockState.publicProfile, isLoading: false, isError: false }),
   useMySquad: () => ({ data: mockState.mySquad, isLoading: false, isError: false }),
   useSquadBoard: () => ({ data: [], isLoading: false, isError: false }),
+  useSquadInvitations: () => ({ data: [], isLoading: false, isError: false }),
   useSetProfileHandle: () => ({ mutate: mockState.setHandle, isPending: false }),
   useSendSquadInvite: () => ({ mutate: mockState.sendInvite, isPending: false }),
   useSendSquadNudge: () => ({ mutate: mockState.sendNudge, isPending: false }),
+}))
+
+vi.mock('@/features/friends/hooks', () => ({
+  useMyFriends: () => ({ data: mockState.friends, isLoading: false, isError: false }),
+  useFriendStatus: () => ({ data: mockState.friendStatus, isLoading: false, isError: false }),
+  useSendFriendRequest: () => ({ mutate: mockState.sendFriendRequest, isPending: false }),
+  useRespondFriendRequest: () => ({ mutate: mockState.respondFriendRequest, isPending: false }),
+  useCancelFriendRequest: () => ({ mutate: mockState.cancelFriendRequest, isPending: false }),
+  useRemoveFriend: () => ({ mutate: mockState.removeFriend, isPending: false }),
 }))
 
 vi.mock('@/features/profile/hooks', () => ({
@@ -193,9 +210,46 @@ beforeEach(() => {
     handle: 'night_owl',
     memberCount: 4,
   }
+  mockState.friends = [
+    {
+      friendshipId: 'f1',
+      relationship: 'friend',
+      handle: 'thandi_m',
+      level: 6,
+      streak: 9,
+      inSquad: true,
+      squadName: 'Focus Crew',
+      isFocusing: true,
+      focusMode: 'pomodoro',
+      avatarUrl: null,
+      avatarPreset: 'flame--ember',
+      createdAt: '2026-12-10T10:00:00Z',
+      respondedAt: '2026-12-10T10:00:00Z',
+    },
+    {
+      friendshipId: 'f2',
+      relationship: 'incoming',
+      handle: 'zola_dev',
+      level: 4,
+      streak: 6,
+      inSquad: false,
+      squadName: null,
+      isFocusing: false,
+      focusMode: null,
+      avatarUrl: null,
+      avatarPreset: 'code--cosmic',
+      createdAt: '2026-12-22T10:00:00Z',
+      respondedAt: null,
+    },
+  ]
+  mockState.friendStatus = { relationship: 'none', friendshipId: null }
   mockState.sendKudos.mockReset()
   mockState.sendNudge.mockReset()
   mockState.sendInvite.mockReset()
+  mockState.sendFriendRequest.mockReset()
+  mockState.respondFriendRequest.mockReset()
+  mockState.cancelFriendRequest.mockReset()
+  mockState.removeFriend.mockReset()
   mockState.updateProfile.mockReset()
   mockState.setHandle.mockReset()
 })
@@ -287,7 +341,40 @@ describe('MyProfilePage', () => {
 
     expect(el.textContent).toContain('Previewing as a logged-out visitor')
     expect(el.textContent).not.toContain('12-week consistency')
+    expect(el.textContent).not.toContain('Only you')
+    expect(el.textContent).not.toContain('Friend requests')
     expect(el.textContent).toContain('Private')
+  })
+
+  it('shows private Friends section only to the owner and lets them accept/decline incoming requests', () => {
+    mockState.publicProfile = makePublic({
+      handle: 'night_owl',
+      isMe: true,
+      isSquadmate: false,
+    })
+    const el = renderRoute(<MyProfilePage />, '/app/profile', '/app/profile')
+    expect(el.textContent).toContain('Friends')
+    expect(el.textContent).toContain('Only you')
+    expect(el.textContent).toContain('@thandi_m')
+    expect(el.textContent).toContain('@zola_dev')
+
+    const acceptBtn = [...el.querySelectorAll('button')].find((b) =>
+      b.textContent?.trim() === 'Accept',
+    )!
+    React.act(() => acceptBtn.click())
+    expect(mockState.respondFriendRequest).toHaveBeenCalledWith({
+      friendshipId: 'f2',
+      action: 'accept',
+    })
+
+    const declineBtn = el.querySelector<HTMLButtonElement>(
+      'button[aria-label="Decline friend request from @zola_dev"]',
+    )!
+    React.act(() => declineBtn.click())
+    expect(mockState.respondFriendRequest).toHaveBeenCalledWith({
+      friendshipId: 'f2',
+      action: 'decline',
+    })
   })
 
   it('offers icon and color selection with no image upload input in Customize dialog', () => {
@@ -437,5 +524,17 @@ describe('PublicProfilePage', () => {
     expect(el.textContent).toContain('Focus Crew')
     expect(el.textContent).toContain('to browse squadmates')
     expect(el.textContent).toContain('Sign in to connect')
+    expect(el.textContent).not.toContain('Only you')
+  })
+
+  it('never renders the private Friends list on another user public profile, but shows Add friend action', () => {
+    const el = renderRoute(<PublicProfilePage />, '/u/thandi_m', '/u/:handle')
+    expect(el.textContent).not.toContain('Only you')
+    expect(el.textContent).not.toContain('Private section')
+    const addFriendBtn = [...el.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Add friend'),
+    )!
+    React.act(() => addFriendBtn.click())
+    expect(mockState.sendFriendRequest).toHaveBeenCalledWith('thandi_m')
   })
 })

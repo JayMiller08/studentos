@@ -43,6 +43,11 @@ import { CardSkeleton, ListSkeleton } from '@/components/ui/page-skeleton'
 import { SectionCard } from '@/components/ui/section-card'
 import { StatTile } from '@/components/ui/stat-tile'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  useMyFriends,
+  useRespondFriendRequest,
+  useSendFriendRequest,
+} from '@/features/friends/hooks'
 import { ConfirmDialog } from '@/features/squad/confirm-dialog'
 import {
   useCancelSquadInvite,
@@ -85,6 +90,7 @@ import {
   SQUAD_NUDGE_META,
   studyWeek,
 } from '@/lib/squads'
+import type { FriendEntry } from '@/services/friends-service'
 import type { MySquad, SquadInvitation } from '@/services/squad-service'
 
 function PrivacyNote() {
@@ -146,6 +152,7 @@ function IncomingInvitesCard({ invitations }: { invitations: SquadInvitation[] }
 
   return (
     <SectionCard
+      className="border-primary/30 bg-primary/4"
       icon={Mail}
       title="Squad invitations"
       description="Friends invited you directly. Accept to join instantly or decline."
@@ -176,12 +183,20 @@ function IncomingInvitesCard({ invitations }: { invitations: SquadInvitation[] }
           {invitations.map((invite) => (
             <li
               key={invite.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
+              className="bg-card flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
             >
               <div className="min-w-0">
                 <p className="font-medium break-words">{invite.squadName}</p>
                 <p className="text-muted-foreground text-xs">
-                  Invited by @{invite.inviterHandle} · {invite.memberCount} of {SQUAD_MAX} members
+                  Invited by{' '}
+                  <Link
+                    to={`/u/${encodeURIComponent(invite.inviterHandle)}`}
+                    className="text-foreground font-medium underline-offset-4 hover:underline"
+                  >
+                    @{invite.inviterHandle}
+                  </Link>{' '}
+                  · {invite.memberCount} of {SQUAD_MAX} members ·{' '}
+                  {formatDistanceToNow(parseISO(invite.createdAt), { addSuffix: true })}
                 </p>
               </div>
               <div className="flex gap-2">
@@ -205,6 +220,64 @@ function IncomingInvitesCard({ invitations }: { invitations: SquadInvitation[] }
           ))}
         </ul>
       </div>
+    </SectionCard>
+  )
+}
+
+function IncomingFriendRequestsCard({ requests }: { requests: FriendEntry[] }) {
+  const respond = useRespondFriendRequest()
+  if (requests.length === 0) return null
+
+  return (
+    <SectionCard
+      className="border-primary/25 bg-primary/4"
+      icon={UserPlus}
+      title="Friend requests"
+      description="Accept to add them to your private friends list on your profile."
+    >
+      <ul className="space-y-2">
+        {requests.map((req) => (
+          <li
+            key={req.friendshipId}
+            className="bg-card flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
+          >
+            <div className="min-w-0">
+              <Link
+                to={`/u/${encodeURIComponent(req.handle)}`}
+                className="hover:text-primary font-medium underline-offset-4 hover:underline"
+              >
+                @{req.handle}
+              </Link>
+              <p className="text-muted-foreground text-xs">
+                Level {req.level}
+                {req.streak > 0 ? ` · ${req.streak} day streak` : ''} ·{' '}
+                {formatDistanceToNow(parseISO(req.createdAt), { addSuffix: true })}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                disabled={respond.isPending}
+                onClick={() =>
+                  respond.mutate({ friendshipId: req.friendshipId, action: 'accept' })
+                }
+              >
+                <Check /> Accept
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={respond.isPending}
+                onClick={() =>
+                  respond.mutate({ friendshipId: req.friendshipId, action: 'decline' })
+                }
+              >
+                <X /> Decline
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
     </SectionCard>
   )
 }
@@ -298,10 +371,12 @@ function ScanInviteConfirmDialog({
 function InviteCard({
   squad,
   outgoingInvites,
+  friends,
   onOpenScanner,
 }: {
   squad: MySquad
   outgoingInvites: SquadInvitation[]
+  friends: FriendEntry[]
   onOpenScanner: () => void
 }) {
   const newCode = useNewSquadCode()
@@ -318,6 +393,14 @@ function InviteCard({
   const code = formatCode(squad.joinCode)
   const inviteUrl = buildSquadInviteLink(squad.joinCode, squad.handle)
   const full = squad.memberCount >= SQUAD_MAX
+  const outgoingHandles = React.useMemo(
+    () => new Set(outgoingInvites.map((invite) => invite.inviteeHandle.toLowerCase())),
+    [outgoingInvites],
+  )
+  const invitableFriends = React.useMemo(
+    () => friends.filter((friend) => !friend.inSquad),
+    [friends],
+  )
 
   React.useEffect(() => {
     return () => {
@@ -496,15 +579,56 @@ function InviteCard({
                 {friendError}
               </p>
             ) : null}
+            <p className="text-muted-foreground text-xs">
+              They&apos;ll receive a notification to accept or decline, and you&apos;ll be notified when they accept.
+            </p>
           </form>
+
+          {invitableFriends.length > 0 ? (
+            <div className="space-y-2 border-t pt-3">
+              <p className="text-muted-foreground text-xs font-medium">From your friends</p>
+              <ul className="space-y-1.5">
+                {invitableFriends.map((friend) => {
+                  const alreadyPending = outgoingHandles.has(friend.handle.toLowerCase())
+                  return (
+                    <li key={friend.friendshipId} className="flex items-center justify-between gap-2 text-sm">
+                      <Link
+                        to={`/u/${encodeURIComponent(friend.handle)}`}
+                        className="hover:text-primary truncate font-medium underline-offset-4 hover:underline"
+                      >
+                        @{friend.handle}
+                      </Link>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                        disabled={full || alreadyPending || sendInvite.isPending}
+                        onClick={() => sendInvite.mutate(friend.handle)}
+                      >
+                        {alreadyPending ? 'Invited' : 'Invite'}
+                      </Button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ) : null}
 
           {outgoingInvites.length > 0 ? (
             <div className="space-y-2 border-t pt-3">
-              <p className="text-muted-foreground text-xs font-medium">Pending invites</p>
+              <p className="text-muted-foreground text-xs font-medium">
+                Pending invites ({outgoingInvites.length})
+              </p>
               <ul className="space-y-1.5">
                 {outgoingInvites.map((invite) => (
                   <li key={invite.id} className="flex items-center justify-between gap-2 text-sm">
-                    <span className="truncate font-medium">@{invite.inviteeHandle}</span>
+                    <div className="min-w-0">
+                      <span className="block truncate font-medium">@{invite.inviteeHandle}</span>
+                      <span className="text-muted-foreground block text-[11px]">
+                        Waiting · {formatDistanceToNow(parseISO(invite.createdAt), { addSuffix: true })}
+                      </span>
+                    </div>
                     <Button
                       type="button"
                       variant="ghost"
@@ -715,13 +839,20 @@ function ActivityFeedCard({ inSquad }: { inSquad: boolean }) {
 function InSquad({
   squad,
   outgoingInvites,
+  friends,
+  friendHandles,
+  pendingFriendHandles,
 }: {
   squad: MySquad
   outgoingInvites: SquadInvitation[]
+  friends: FriendEntry[]
+  friendHandles: ReadonlySet<string>
+  pendingFriendHandles: ReadonlySet<string>
 }) {
   const board = useSquadBoard(true)
   const remove = useRemoveSquadMember()
   const sendNudge = useSendSquadNudge()
+  const sendFriendRequest = useSendFriendRequest()
   const { broadcastUpdate } = useSquadChannel(squad.id)
 
   const [scannerOpen, setScannerOpen] = React.useState(false)
@@ -807,6 +938,10 @@ function InSquad({
                     { onSuccess: () => broadcastUpdate() },
                   )
                 }
+                friendHandles={friendHandles}
+                pendingFriendHandles={pendingFriendHandles}
+                addingFriend={sendFriendRequest.isPending}
+                onAddFriend={(handle) => sendFriendRequest.mutate(handle)}
               />
             )}
           </SectionCard>
@@ -817,6 +952,7 @@ function InSquad({
           <InviteCard
             squad={squad}
             outgoingInvites={outgoingInvites}
+            friends={friends}
             onOpenScanner={() => setScannerOpen(true)}
           />
           <ProfileShareCard
@@ -850,6 +986,7 @@ export function SquadPage() {
   const [searchParams] = useSearchParams()
   const squad = useMySquad()
   const invitations = useSquadInvitations()
+  const friendsQuery = useMyFriends()
   const week = studyWeek()
 
   const [scannerOpen, setScannerOpen] = React.useState(false)
@@ -859,6 +996,21 @@ export function SquadPage() {
 
   const incoming = (invitations.data ?? []).filter((item) => item.direction === 'incoming')
   const outgoing = (invitations.data ?? []).filter((item) => item.direction === 'outgoing')
+  const { acceptedFriends, incomingFriends, friendHandles, pendingFriendHandles } = React.useMemo(() => {
+    const entries = friendsQuery.data ?? []
+    const accepted = entries.filter((entry) => entry.relationship === 'friend')
+    const incomingList = entries.filter((entry) => entry.relationship === 'incoming')
+    return {
+      acceptedFriends: accepted,
+      incomingFriends: incomingList,
+      friendHandles: new Set(accepted.map((entry) => entry.handle.toLowerCase())),
+      pendingFriendHandles: new Set(
+        entries
+          .filter((entry) => entry.relationship === 'incoming' || entry.relationship === 'outgoing')
+          .map((entry) => entry.handle.toLowerCase()),
+      ),
+    }
+  }, [friendsQuery.data])
 
   function handleOutsideScan(parsed: ParsedInvite) {
     if (parsed.kind === 'squad_code') {
@@ -877,12 +1029,20 @@ export function SquadPage() {
         description={`${SQUAD_MIN} to ${SQUAD_MAX} people, handle-only weekly XP, live co-focus, and quick nudges.`}
       />
 
+      <IncomingFriendRequestsCard requests={incomingFriends} />
+
       {squad.isLoading ? (
         <CardSkeleton lines={4} />
       ) : squad.isError ? (
         <p className="text-muted-foreground text-sm">Your squad could not be loaded. It will be back shortly.</p>
       ) : squad.data ? (
-        <InSquad squad={squad.data} outgoingInvites={outgoing} />
+        <InSquad
+          squad={squad.data}
+          outgoingInvites={outgoing}
+          friends={acceptedFriends}
+          friendHandles={friendHandles}
+          pendingFriendHandles={pendingFriendHandles}
+        />
       ) : (
         <div className="space-y-4">
           <IncomingInvitesCard invitations={incoming} />

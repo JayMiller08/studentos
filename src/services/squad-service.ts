@@ -9,6 +9,7 @@ import {
   type HeatmapPoint,
 } from '@/lib/profile-social'
 import {
+  FOCUS_NOTIFY_COOLDOWN_MINUTES,
   FOCUS_STATUS_STALE_MS,
   handleProblem,
   INVITE_DAILY_CAP,
@@ -251,6 +252,7 @@ interface MemberRow {
   focus_started_at?: string | null
   focus_ends_at?: string | null
   focus_updated_at?: string | null
+  focus_notified_at?: string | null
 }
 
 interface NudgeRow {
@@ -616,12 +618,74 @@ const local = {
   async setFocusStatus(userId: string, status: FocusStatusInput | null): Promise<void> {
     const membership = await membershipOf(userId)
     if (!membership) return
+
+    if (!status) {
+      await members().update(membership.id, {
+        focus_mode: null,
+        focus_started_at: null,
+        focus_ends_at: null,
+        focus_updated_at: null,
+      })
+      return
+    }
+
+    const callerProfile = await table<Profile>('profiles').get(userId)
+    if (callerProfile?.notification_prefs?.share_focus_status === false) {
+      await members().update(membership.id, {
+        focus_mode: null,
+        focus_started_at: null,
+        focus_ends_at: null,
+        focus_updated_at: null,
+      })
+      return
+    }
+
+    const nowMs = Date.now()
+    const nowIso = new Date(nowMs).toISOString()
+    const startedAt = status.startedAt || nowIso
+    const wasActive = isLiveFocus(membership)
+    const sameSession =
+      wasActive &&
+      membership.focus_mode === status.mode &&
+      membership.focus_started_at === startedAt
+    const notifiedMs = membership.focus_notified_at ? Date.parse(membership.focus_notified_at) : NaN
+    const cooldownMs = FOCUS_NOTIFY_COOLDOWN_MINUTES * 60 * 1000
+    const cooldownElapsed = !Number.isFinite(notifiedMs) || nowMs - notifiedMs >= cooldownMs
+    const shouldNotify = !sameSession && cooldownElapsed
+
     await members().update(membership.id, {
-      focus_mode: status?.mode ?? null,
-      focus_started_at: status?.startedAt ?? null,
-      focus_ends_at: status?.endsAt ?? null,
-      focus_updated_at: status ? new Date().toISOString() : null,
+      focus_mode: status.mode,
+      focus_started_at: startedAt,
+      focus_ends_at: status.endsAt ?? null,
+      focus_updated_at: nowIso,
+      ...(shouldNotify ? { focus_notified_at: nowIso } : {}),
     })
+
+    if (shouldNotify) {
+      const [squad, squadMembers, allProfiles] = await Promise.all([
+        squads().get(membership.squad_id),
+        membersOf(membership.squad_id),
+        table<Profile>('profiles').list(),
+      ])
+      const profileById = new Map(allProfiles.map((p) => [p.id, p]))
+      const modeLabel = status.mode === 'deep_work' ? 'deep work' : 'a Pomodoro'
+
+      for (const mate of squadMembers) {
+        if (mate.user_id === userId) continue
+        const mateProfile = profileById.get(mate.user_id)
+        if (!mateProfile || mateProfile.notification_prefs?.squads === false) continue
+        await table<AppNotification>('notifications').insert({
+          user_id: mate.user_id,
+          kind: 'squad',
+          title: `@${membership.handle} started ${modeLabel}`,
+          body: `Join them in Focus Center to co-focus with ${squad?.name ?? 'your squad'}.`,
+          action_url: '/app/focus',
+          read_at: null,
+          scheduled_for: null,
+          sent_at: nowIso,
+        })
+      }
+    }
   },
 
   async sendNudge(userId: string, targetHandle: string, kind: SquadNudgeKind): Promise<SquadNudge> {
@@ -1011,6 +1075,19 @@ const local = {
       responded_at: null,
     })
 
+    if (target.notification_prefs?.squads !== false) {
+      await table<AppNotification>('notifications').insert({
+        user_id: target.id,
+        kind: 'squad',
+        title: `@${me.handle} invited you to ${squad.name}`,
+        body: 'Open Squads or Notifications to accept or decline the invitation.',
+        action_url: '/app/squad',
+        read_at: null,
+        scheduled_for: null,
+        sent_at: new Date().toISOString(),
+      })
+    }
+
     return {
       id: inserted.id,
       direction: 'outgoing',
@@ -1123,6 +1200,50 @@ const local = {
     for (const other of otherPending) {
       if (other.id !== invite.id) {
         await invitationsTable().update(other.id, { status: 'declined', responded_at: nowIso })
+      }
+    }
+
+    // Auto-connect inviter and invitee as friends and notify the inviter.
+    if (invite.inviter_user_id !== userId) {
+      const friendships = table<{
+        id: string
+        requester_user_id: string
+        addressee_user_id: string
+        status: 'pending' | 'accepted' | 'declined' | 'cancelled'
+        responded_at: string | null
+      }>('friendships')
+      const allFriendships = await friendships.list()
+      const existing = allFriendships.find(
+        (f) =>
+          (f.status === 'pending' || f.status === 'accepted') &&
+          ((f.requester_user_id === invite.inviter_user_id && f.addressee_user_id === userId) ||
+            (f.requester_user_id === userId && f.addressee_user_id === invite.inviter_user_id)),
+      )
+      if (existing) {
+        if (existing.status === 'pending') {
+          await friendships.update(existing.id, { status: 'accepted', responded_at: nowIso })
+        }
+      } else {
+        await friendships.insert({
+          requester_user_id: invite.inviter_user_id,
+          addressee_user_id: userId,
+          status: 'accepted',
+          responded_at: nowIso,
+        })
+      }
+
+      const inviterProfile = await table<Profile>('profiles').get(invite.inviter_user_id)
+      if (inviterProfile && inviterProfile.notification_prefs?.squads !== false) {
+        await table<AppNotification>('notifications').insert({
+          user_id: invite.inviter_user_id,
+          kind: 'squad',
+          title: `@${wanted} accepted your squad invite`,
+          body: `@${wanted} joined ${squad.name}.`,
+          action_url: '/app/squad',
+          read_at: null,
+          scheduled_for: null,
+          sent_at: nowIso,
+        })
       }
     }
 

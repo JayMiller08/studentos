@@ -186,7 +186,8 @@ export function useSendSquadInvite() {
 }
 
 export function useRespondSquadInvite() {
-  const { refreshProfile } = useAuth()
+  const { user, refreshProfile } = useAuth()
+  const queryClient = useQueryClient()
   const syncBadges = useSyncBadges()
   return useSquadMutation(
     (userId, args: { inviteId: string; action: 'accept' | 'decline'; handle?: string }) =>
@@ -196,6 +197,10 @@ export function useRespondSquadInvite() {
         toast.success(`You're in ${joined.name}.`)
         void refreshProfile()
         void syncBadges(['social'])
+        if (user) {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user.id) })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.notifications(user.id) })
+        }
       } else {
         toast('Invitation declined.')
       }

@@ -1,4 +1,4 @@
-import { Crown, Flame, Send, UserMinus } from 'lucide-react'
+import { Crown, Flame, Send, UserMinus, UserPlus } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,6 +20,10 @@ export interface SquadStandingsProps {
   onRemove?: (handle: string) => void
   onNudge?: (handle: string, kind: SquadNudgeKind) => void
   nudging?: boolean
+  friendHandles?: ReadonlySet<string>
+  pendingFriendHandles?: ReadonlySet<string>
+  onAddFriend?: (handle: string) => void
+  addingFriend?: boolean
 }
 
 const NUDGE_ORDER: SquadNudgeKind[] = ['cheer', 'focus_invite', 'streak_nudge']
@@ -34,6 +38,10 @@ export function SquadStandings({
   onRemove,
   onNudge,
   nudging = false,
+  friendHandles,
+  pendingFriendHandles,
+  onAddFriend,
+  addingFriend = false,
 }: SquadStandingsProps) {
   const ranked = rankStandings(standings)
   return (
@@ -105,6 +113,21 @@ export function SquadStandings({
             </TableCell>
             <TableCell className="text-right">
               <div className="inline-flex items-center justify-end gap-1">
+                {!row.isMe &&
+                onAddFriend &&
+                !friendHandles?.has(row.handle.toLowerCase()) &&
+                !pendingFriendHandles?.has(row.handle.toLowerCase()) ? (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={addingFriend}
+                    aria-label={`Add ${row.handle} as friend`}
+                    title={`Add @${row.handle} as friend`}
+                    onClick={() => onAddFriend(row.handle)}
+                  >
+                    <UserPlus className="size-3.5" />
+                  </Button>
+                ) : null}
                 {!row.isMe && onNudge ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
