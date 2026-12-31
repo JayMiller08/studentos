@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computeFocusStats } from '@/services/focus-service'
 import type { StudySession } from '@/types/models'
 
@@ -69,5 +70,74 @@ describe('computeFocusStats', () => {
       NOW,
     )
     expect(stats.totalDistractions).toBe(5)
+  })
+})
+
+describe('focusService.logSession', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.resetModules()
+  })
+
+  it('persists pomodoro and deep work sessions in demo mode', async () => {
+    vi.doMock('@/lib/supabase', () => ({ supabase: null, isSupabaseConfigured: false }))
+    const { focusService } = await import('@/services/focus-service')
+    const { localDb } = await import('@/lib/local-db')
+
+    const startedAt = '2026-12-31T10:00:00.000Z'
+    const pomo = await focusService.logSession('u1', {
+      startedAt,
+      minutes: 25,
+      source: 'pomodoro',
+      distractions: 1,
+      pomodoro: { kind: 'focus', plannedMinutes: 25, completed: true },
+    })
+    const deep = await focusService.logSession('u1', {
+      startedAt: '2026-12-31T11:00:00.000Z',
+      minutes: 45,
+      source: 'deep_work',
+      distractions: 0,
+    })
+
+    const sessions = await focusService.listSessions('u1')
+    expect(sessions.map((s) => s.id)).toEqual([deep.id, pomo.id])
+    expect(localDb.list('pomodoro_sessions')).toHaveLength(1)
+  })
+
+  it('delegates to log_focus_session RPC with exact parameter names in Supabase mode', async () => {
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = []
+    const row = session('2026-12-31T10:00:00.000Z', 25, 1)
+    const client = {
+      rpc: async (name: string, args: Record<string, unknown>) => {
+        calls.push({ name, args })
+        return { data: [row], error: null }
+      },
+    }
+    vi.doMock('@/lib/supabase', () => ({ supabase: client, isSupabaseConfigured: true }))
+    const { focusService } = await import('@/services/focus-service')
+
+    const saved = await focusService.logSession('u1', {
+      startedAt: '2026-12-31T10:00:00.000Z',
+      minutes: 25,
+      source: 'pomodoro',
+      distractions: 1,
+      pomodoro: { kind: 'focus', plannedMinutes: 25, completed: true },
+    })
+
+    expect(saved).toEqual(row)
+    expect(calls).toEqual([
+      {
+        name: 'log_focus_session',
+        args: {
+          p_started_at: '2026-12-31T10:00:00.000Z',
+          p_minutes: 25,
+          p_source: 'pomodoro',
+          p_distractions: 1,
+          p_pomodoro_kind: 'focus',
+          p_planned_minutes: 25,
+          p_completed: true,
+        },
+      },
+    ])
   })
 })
