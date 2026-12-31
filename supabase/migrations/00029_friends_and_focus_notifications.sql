@@ -761,7 +761,7 @@ begin
            focus_started_at = null,
            focus_ends_at = null,
            focus_updated_at = null
-     where id = v_member.id;
+     where user_id = v_user;
     return;
   end if;
 
@@ -785,7 +785,7 @@ begin
          focus_ends_at = p_ends_at,
          focus_updated_at = now(),
          focus_notified_at = case when v_should_notify then now() else v_member.focus_notified_at end
-   where id = v_member.id;
+   where user_id = v_user;
 
   if v_should_notify then
     select s.name into v_squad_name from public.squads s where s.id = v_member.squad_id;

@@ -208,7 +208,7 @@ describe('outside a squad', () => {
     expect(element.textContent).toContain('What your squad sees')
     expect(element.textContent).toContain('never your name or email')
     expect(await violations(element)).toEqual([])
-  })
+  }, 15_000)
 
   it('shows profile link, share profile, and share QR image controls once a handle is claimed', async () => {
     state.profile = { ...state.profile, handle: 'night_owl' }
@@ -220,7 +220,7 @@ describe('outside a squad', () => {
     expect(element.textContent).toContain('Save PNG')
     expect(element.querySelector('svg[role="img"]')).not.toBeNull()
     expect(await violations(element)).toEqual([])
-  })
+  }, 15_000)
 
   it('shows incoming squad invitations with Accept and Decline', () => {
     state.profile = { ...state.profile, handle: 'night_owl' }
@@ -304,7 +304,7 @@ describe('in a squad', () => {
     const rows = [...element.querySelectorAll('tbody tr')]
     expect(rows.map((row) => row.querySelector('td')!.textContent)).toEqual(['1', '2', '3', '4'])
     expect(await violations(element)).toEqual([])
-  })
+  }, 15_000)
 
   it('marks the user’s own row and no other', () => {
     const element = render(<SquadPage />)

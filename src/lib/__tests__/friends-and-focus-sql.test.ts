@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import migration00029 from '../../../supabase/migrations/00029_friends_and_focus_notifications.sql?raw'
+import migration00030 from '../../../supabase/migrations/00030_fix_focus_logging_and_squad_presence.sql?raw'
 import {
   FOCUS_NOTIFY_COOLDOWN_MINUTES,
   FRIEND_MESSAGES,
@@ -7,6 +8,7 @@ import {
 } from '@/lib/squads'
 
 const sql29 = migration00029.replace(/--[^\n]*/g, '')
+const sql30 = migration00030.replace(/--[^\n]*/g, '')
 
 describe('00029 friends, squad invite acceptance alerts & focus notifications', () => {
   it('locks friendships table behind RLS and revokes direct client access', () => {
@@ -73,5 +75,35 @@ describe('00029 friends, squad invite acceptance alerts & focus notifications', 
     expect(fn).toContain('perform public.notify_user_squad(')
     expect(fn).toContain('revoke all on function public.set_squad_focus_status(text, timestamptz, timestamptz) from anon;')
     expect(fn).toContain('grant execute on function public.set_squad_focus_status(text, timestamptz, timestamptz) to authenticated;')
+    expect(fn).not.toContain('v_member.id')
+    expect(fn).not.toContain('where id = v_member')
+  })
+})
+
+describe('00030 focus logging & squad_members primary-key fixes', () => {
+  it('defines log_focus_session() and grants execute to authenticated only', () => {
+    expect(sql30).toContain('create or replace function public.log_focus_session(')
+    expect(sql30).toContain('returns setof public.study_sessions')
+    expect(sql30).toContain(
+      'revoke all on function public.log_focus_session(timestamptz, integer, text, integer, text, integer, boolean) from anon;',
+    )
+    expect(sql30).toContain(
+      'grant execute on function public.log_focus_session(timestamptz, integer, text, integer, text, integer, boolean) to authenticated;',
+    )
+  })
+
+  it('never references a non-existent id column on squad_members', () => {
+    expect(sql30).not.toContain('v_member.id')
+    expect(sql30).not.toContain('v_inviter.id')
+    expect(sql30).not.toContain('where id = v_member')
+    expect(sql30).toContain('where user_id = v_user;')
+    expect(sql30).toContain('if v_inviter.user_id is null then')
+    expect(sql30).toContain('v_member.user_id is null')
+  })
+
+  it('preserves 00025 badge_earned() and restores canonical_activity_source + record_activity', () => {
+    expect(sql30).not.toContain('create or replace function public.badge_earned')
+    expect(sql30).toContain('create or replace function public.canonical_activity_source(')
+    expect(sql30).toContain('create or replace function public.record_activity(')
   })
 })
